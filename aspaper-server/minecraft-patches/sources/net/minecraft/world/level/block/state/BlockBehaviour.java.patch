@@ -1,16 +1,18 @@
 --- a/net/minecraft/world/level/block/state/BlockBehaviour.java
 +++ b/net/minecraft/world/level/block/state/BlockBehaviour.java
-@@ -968,6 +968,14 @@
+@@ -968,6 +968,16 @@
              return this.getBlock().isPathfindable(this.asState(), type);
          }
  
++        public boolean isReplaceableFlower() {
++            // The vanilla flowers tag also includes flowering trees and propagules used by bees.
++            return this.is(BlockTags.FLOWERS) && !this.is(BlockTags.LEAVES)
++                && !this.is(Blocks.FLOWERING_AZALEA) && !this.is(Blocks.MANGROVE_PROPAGULE);
++        }
++
          public boolean canBeReplaced(final BlockPlaceContext context) {
-+            // Bomisu: use the flower's position for player block placement. The vanilla
-+            // flowers tag also includes flowering trees and propagules used by bees.
 +            if (context.getPlayer() != null && context.getItemInHand().getItem() instanceof net.minecraft.world.item.BlockItem
-+                && this.is(BlockTags.FLOWERS) && !this.is(BlockTags.LEAVES)
-+                && !this.is(Blocks.FLOWERING_AZALEA) && !this.is(Blocks.MANGROVE_PROPAGULE)
-+                && !context.getItemInHand().is(this.getBlock().asItem())) {
++                && this.isReplaceableFlower() && !context.getItemInHand().is(this.getBlock().asItem())) {
 +                return true;
 +            }
              return this.getBlock().canBeReplaced(this.asState(), context);

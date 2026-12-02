@@ -1,0 +1,13 @@
+--- a/net/minecraft/world/item/ItemStack.java
++++ b/net/minecraft/world/item/ItemStack.java
+@@ -472,6 +472,10 @@
+                     net.minecraft.world.level.block.state.BlockState oldBlock = snapshot.getHandle();
+                     BlockPos newPos = snapshot.getPosition();
+                     net.minecraft.world.level.block.state.BlockState block = level.getBlockState(newPos);
++                    if (usedItem instanceof BlockItem && oldBlock.isReplaceableFlower()
++                        && !block.isAir() && !block.is(oldBlock.getBlock())) {
++                        net.minecraft.world.level.block.Block.dropResources(oldBlock, level, newPos, null, player, ItemStack.EMPTY);
++                    }
+ 
+                     if (!(block.getBlock() instanceof net.minecraft.world.level.block.BaseEntityBlock)) { // Containers get placed automatically
+                         block.onPlace(level, newPos, oldBlock, true, context);

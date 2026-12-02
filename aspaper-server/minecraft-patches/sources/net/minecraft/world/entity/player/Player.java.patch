@@ -1,0 +1,11 @@
+--- a/net/minecraft/world/entity/player/Player.java
++++ b/net/minecraft/world/entity/player/Player.java
+@@ -1194,7 +1194,7 @@
+             if (attackingItemStack.isEmpty()) {
+                 if (attackingItemStack == this.getMainHandItem()) {
+                     this.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+-                } else {
++                } else if (attackingItemStack == this.getOffhandItem()) {
+                     this.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+                 }
+             }
