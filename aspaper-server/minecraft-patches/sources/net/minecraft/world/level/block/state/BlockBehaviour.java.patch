@@ -6,7 +6,7 @@
  
 +        public boolean isReplaceableFlower() {
 +            // The vanilla flowers tag also includes flowering trees and propagules used by bees.
-+            return this.is(BlockTags.FLOWERS) && !this.is(BlockTags.LEAVES)
++            return this.is(net.minecraft.tags.BlockTags.FLOWERS) && !this.is(net.minecraft.tags.BlockTags.LEAVES)
 +                && !this.is(Blocks.FLOWERING_AZALEA) && !this.is(Blocks.MANGROVE_PROPAGULE);
 +        }
 +
