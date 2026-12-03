@@ -1,9 +1,11 @@
 --- a/net/minecraft/world/entity/LivingEntity.java
 +++ b/net/minecraft/world/entity/LivingEntity.java
-@@ -2067,3 +2067,7 @@
+@@ -2067,3 +2067,9 @@
      public void knockback(double power, double xd, double zd, final DamageSource source, final float damage, final boolean comesFromEffect, @Nullable Entity attacker, io.papermc.paper.event.entity.EntityKnockbackEvent.Cause eventCause) { // Paper - knockback events
-+        // Bomisu: direct PvP hits still deal damage, but do not move the victim.
-+        if (this instanceof Player && source.getDirectEntity() instanceof Player striker && striker != this) {
++        // Sweep victims receive both damage knockback and an explicit sweep impulse.
++        if (this instanceof Player && source.getDirectEntity() instanceof Player
++            && (source.knownCause() == org.bukkit.event.entity.EntityDamageEvent.DamageCause.ENTITY_SWEEP_ATTACK
++                || eventCause == io.papermc.paper.event.entity.EntityKnockbackEvent.Cause.SWEEP_ATTACK)) {
 +            return;
 +        }
          power *= 1.0 - this.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE);
