@@ -1,0 +1,68 @@
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -291,6 +291,31 @@ public class ServerGamePacketListenerImpl
+     private double vehicleLastGoodY;
+     private double vehicleLastGoodZ;
+     private @Nullable Vec3 awaitingPositionFromClient;
++    private static final boolean CHECK_FREECAM = Boolean.getBoolean("bomisu.freecamChecks");
++    private int cameraGraceUntil;
++    private boolean cameraPositionSeen;
++    private int ticksWithoutPosition;
++
++    private void resetCameraChecks() {
++        this.cameraGraceUntil = this.tickCount + 60;
++        this.cameraPositionSeen = false;
++        this.ticksWithoutPosition = 0;
++    }
++
++    private boolean cameraChecksEligible() {
++        return this.hasClientLoaded() && this.awaitingPositionFromClient == null
++            && this.player.isAlive() && !this.player.isSleeping() && !this.player.isPassenger()
++            && !this.player.isSpectator() && this.player.getCamera() == this.player
++            && !this.player.isChangingDimension() && !this.player.isImmobile();
++    }
++
++    private void cameraAnomaly(String reason) {
++        LOGGER.warn("[Bomisu Freecam] {}: {}", this.player.getPlainTextName(), reason);
++        this.resetCameraChecks();
++        this.disconnect(Component.literal("Test anty-Freecam: " + reason),
++            org.bukkit.event.player.PlayerKickEvent.Cause.UNKNOWN);
++    }
++
+     private int awaitingTeleport;
+     private int awaitingTeleportTime;
+     private boolean clientIsFloating;
+@@ -1465,6 +1490,10 @@ public class ServerGamePacketListenerImpl
+     @Override
+     public void handleMovePlayer(final ServerboundMovePlayerPacket packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
++        if (CHECK_FREECAM && packet.hasPosition() && this.awaitingPositionFromClient == null) {
++            this.cameraPositionSeen = true;
++            this.ticksWithoutPosition = 0;
++        }
+         if (containsInvalidValues(packet.getX(0.0), packet.getY(0.0), packet.getZ(0.0), packet.getYRot(0.0F), packet.getXRot(0.0F))) {
+             this.disconnect(Component.translatable("multiplayer.disconnect.invalid_player_movement"), org.bukkit.event.player.PlayerKickEvent.Cause.INVALID_PLAYER_MOVEMENT); // Paper - kick event cause
+         } else {
+@@ -1924,6 +1953,7 @@ public class ServerGamePacketListenerImpl
+         this.player.teleportSetPosition(destination, relatives);
+         this.awaitingPositionFromClient = this.player.position();
+         // CraftBukkit start - update last location
++        if (CHECK_FREECAM) this.resetCameraChecks();
+         this.lastPosX = this.awaitingPositionFromClient.x;
+         this.lastPosY = this.awaitingPositionFromClient.y;
+         this.lastPosZ = this.awaitingPositionFromClient.z;
+@@ -3731,6 +3761,14 @@ public class ServerGamePacketListenerImpl
+     @Override
+     public void handleClientTickEnd(final ServerboundClientTickEndPacket packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
++        if (CHECK_FREECAM) {
++            if (!this.cameraChecksEligible()) {
++                this.resetCameraChecks();
++            } else if (this.cameraPositionSeen && this.tickCount >= this.cameraGraceUntil && ++this.ticksWithoutPosition >= 120) {
++                this.cameraAnomaly("120 tickow klienta bez raportu pozycji");
++                return;
++            }
++        }
+         this.tickEndEvent.callEvent(); // Paper - add client tick end event
+         if (!this.receivedMovementThisTick) {
+             this.player.setKnownMovement(Vec3.ZERO);

@@ -1,0 +1,5 @@
+name: BomisuBlackout
+version: '0.1.0'
+main: pl.bomisu.blackout.Blackout
+api-version: '26.2'
+description: Local test of the Bomisu freecam screen blackout
