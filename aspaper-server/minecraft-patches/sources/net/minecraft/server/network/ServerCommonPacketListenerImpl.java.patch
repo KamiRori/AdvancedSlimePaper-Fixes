@@ -1,0 +1,13 @@
+--- a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
+@@ -304,7 +304,9 @@ public abstract class ServerCommonPacketListenerImpl implements ServerCommonPack
+         this.send(packet, null);
+     }
+ 
+-    public void send(final Packet<?> packet, final @Nullable ChannelFutureListener listener) {
++    public void send(final Packet<?> original, final @Nullable ChannelFutureListener listener) {
++        final Packet<?> packet = com.infernalsuite.asp.level.StorageFog.ENABLED && this instanceof ServerGamePacketListenerImpl game
++                ? com.infernalsuite.asp.level.StorageFog.filter(game.player, original) : original;
+         // CraftBukkit start
+         if (packet == null) {
+             return;

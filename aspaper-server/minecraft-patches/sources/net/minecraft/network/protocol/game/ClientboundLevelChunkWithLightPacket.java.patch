@@ -1,0 +1,25 @@
+--- a/net/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket.java
++++ b/net/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket.java
+@@ -47,13 +47,21 @@ public class ClientboundLevelChunkWithLightPacket implements Packet<ClientGamePa
+         final @Nullable BitSet blockChangedLightSectionFilter,
+         final boolean modifyBlocks
+     ) {
++        this(levelChunk, lightEngine, skyChangedLightSectionFilter, blockChangedLightSectionFilter, modifyBlocks, null);
++    }
++
++    public ClientboundLevelChunkWithLightPacket(LevelChunk levelChunk, LevelLightEngine lightEngine, @Nullable BitSet skyChangedLightSectionFilter,
++            @Nullable BitSet blockChangedLightSectionFilter, boolean modifyBlocks, net.minecraft.server.level.@Nullable ServerPlayer viewer) {
+         // Paper end - Anti-Xray
+         ChunkPos chunkPos = levelChunk.getPos();
+         this.x = chunkPos.x();
+         this.z = chunkPos.z();
+         io.papermc.paper.antixray.ChunkPacketInfo<net.minecraft.world.level.block.state.BlockState> chunkPacketInfo = modifyBlocks ? levelChunk.getLevel().chunkPacketBlockController.getChunkPacketInfo(this, levelChunk) : null; // Paper - Anti-Xray
+-        this.chunkData = new ClientboundLevelChunkPacketData(levelChunk, chunkPacketInfo); // Paper - Anti-Xray
++        var center = viewer == null ? null : com.infernalsuite.asp.level.StorageFog.center(viewer);
++        long salt = viewer == null ? 0 : com.infernalsuite.asp.level.StorageFog.salt(viewer);
++        this.chunkData = new ClientboundLevelChunkPacketData(levelChunk, chunkPacketInfo, center, salt);
+         this.lightData = new ClientboundLightUpdatePacketData(chunkPos, lightEngine, skyChangedLightSectionFilter, blockChangedLightSectionFilter);
++        if (center != null) this.lightData.maskBuried(levelChunk.getLevel(), chunkPos.x(), chunkPos.z(), center, salt);
+         levelChunk.getLevel().chunkPacketBlockController.modifyBlocks(this, chunkPacketInfo); // Paper - Anti-Xray - Modify blocks
+     }
+ 

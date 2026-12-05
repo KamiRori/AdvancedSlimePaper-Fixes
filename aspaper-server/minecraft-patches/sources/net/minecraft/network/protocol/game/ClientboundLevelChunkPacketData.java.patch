@@ -1,0 +1,71 @@
+--- a/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java
++++ b/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java
+@@ -47,21 +47,49 @@ public class ClientboundLevelChunkPacketData {
+         this(levelChunk, null);
+     }
+     public ClientboundLevelChunkPacketData(final LevelChunk levelChunk, final io.papermc.paper.antixray.ChunkPacketInfo<net.minecraft.world.level.block.state.BlockState> chunkPacketInfo) {
++        this(levelChunk, chunkPacketInfo, null, 0);
++    }
++
++    public ClientboundLevelChunkPacketData(final LevelChunk levelChunk, final io.papermc.paper.antixray.ChunkPacketInfo<net.minecraft.world.level.block.state.BlockState> chunkPacketInfo, final @Nullable SectionPos center, final long salt) {
+         // Paper end - Anti-Xray - Add chunk packet info
+         this.heightmaps = levelChunk.getHeightmaps()
+             .stream()
+             .filter(entryx -> ((Heightmap.Types)entryx.getKey()).sendToClient())
+             .collect(Collectors.toMap(Entry::getKey, entryx -> (long[])((Heightmap)entryx.getValue()).getRawData().clone()));
+-        this.buffer = new byte[calculateChunkSize(levelChunk)];
++        LevelChunkSection[] sections = levelChunk.getSections();
++        if (center != null) {
++            sections = sections.clone();
++            for (int i = 0; i < sections.length; ++i) sections[i] = com.infernalsuite.asp.level.StorageFog.project(levelChunk, i, center, salt);
++        }
++        int size = 0;
++        for (LevelChunkSection section : sections) size += section.getSerializedSize();
++        this.buffer = new byte[size];
+         // Paper start - Anti-Xray - Add chunk packet info
+         if (chunkPacketInfo != null) {
+             chunkPacketInfo.setBuffer(this.buffer);
+         }
+-        extractChunkData(new FriendlyByteBuf(this.getWriteBuffer()), levelChunk, chunkPacketInfo);
++        FriendlyByteBuf output = new FriendlyByteBuf(this.getWriteBuffer());
++        for (int i = 0; i < sections.length; ++i) sections[i].write(output, chunkPacketInfo, i);
+         this.blockEntitiesData = Lists.newArrayList();
++        if (center != null) {
++            for (int i = 0; i < sections.length; ++i) {
++                int sy = levelChunk.getMinSectionY() + i;
++                if (com.infernalsuite.asp.level.StorageFog.deep(levelChunk.getLevel(), sy) && sections[i] != levelChunk.getSection(i)) {
++                    var slice = com.infernalsuite.asp.level.DecoyTerrain.slice(levelChunk.getLevel(), salt, levelChunk.getPos().x(), sy, levelChunk.getPos().z());
++                    for (var tile : slice.tiles) {
++                        int pos = tile.pos();
++                        int packedXZ = ((pos & 15) << 4) | ((pos >> 4) & 15);
++                        this.blockEntitiesData.add(new BlockEntityInfo(packedXZ, sy * 16 + (pos >> 8), tile.type(), tile.tag()));
++                    }
++                }
++            }
++        }
+         int totalTileEntities = 0; // Paper - Handle oversized block entities in chunks
+ 
+         for (Entry<BlockPos, BlockEntity> entry : levelChunk.getBlockEntities().entrySet()) {
++            if (center != null && !com.infernalsuite.asp.level.StorageFog.near(center, levelChunk.getPos().x(), entry.getKey().getY() >> 4, levelChunk.getPos().z())
++                    && (com.infernalsuite.asp.level.StorageFog.deep(levelChunk.getLevel(), entry.getKey().getY() >> 4)
++                    || com.infernalsuite.asp.level.StorageFog.mask(entry.getValue().getBlockState()))) continue;
+             // Paper start - Handle oversized block entities in chunks
+             if (++totalTileEntities > BLOCK_ENTITY_LIMIT) {
+                 net.minecraft.network.protocol.Packet<ClientGamePacketListener> packet = entry.getValue().getUpdatePacket();
+@@ -94,16 +122,6 @@ public class ClientboundLevelChunkPacketData {
+         ClientboundLevelChunkPacketData.BlockEntityInfo.LIST_STREAM_CODEC.encode(output, this.blockEntitiesData);
+     }
+ 
+-    private static int calculateChunkSize(final LevelChunk chunk) {
+-        int total = 0;
+-
+-        for (LevelChunkSection section : chunk.getSections()) {
+-            total += section.getSerializedSize();
+-        }
+-
+-        return total;
+-    }
+-
+     private ByteBuf getWriteBuffer() {
+         ByteBuf buffer = Unpooled.wrappedBuffer(this.buffer);
+         buffer.writerIndex(0);

@@ -1,0 +1,17 @@
+--- a/net/minecraft/network/protocol/game/ClientboundLightUpdatePacket.java
++++ b/net/minecraft/network/protocol/game/ClientboundLightUpdatePacket.java
+@@ -28,6 +28,14 @@ public class ClientboundLightUpdatePacket implements Packet<ClientGamePacketList
+         this.lightData = new ClientboundLightUpdatePacketData(pos, lightEngine, skyChangedLightSectionFilter, blockChangedLightSectionFilter);
+     }
+ 
++    public ClientboundLightUpdatePacket(ClientboundLightUpdatePacket source, net.minecraft.server.level.ServerPlayer player) {
++        this.x = source.x;
++        this.z = source.z;
++        this.lightData = new ClientboundLightUpdatePacketData(source.lightData);
++        this.lightData.maskBuried(player.level(), this.x, this.z, com.infernalsuite.asp.level.StorageFog.center(player),
++            com.infernalsuite.asp.level.StorageFog.salt(player));
++    }
++
+     private ClientboundLightUpdatePacket(final FriendlyByteBuf input) {
+         this.x = input.readVarInt();
+         this.z = input.readVarInt();

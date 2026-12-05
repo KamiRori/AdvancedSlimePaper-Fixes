@@ -1,0 +1,21 @@
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -797,7 +797,10 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         }
+     }
+ 
++    public volatile net.minecraft.core.@Nullable SectionPos storageFogCenter;
++
+     public void doTick() {
++        if (com.infernalsuite.asp.level.StorageFog.ENABLED) com.infernalsuite.asp.level.StorageFog.move(this);
+         try {
+             if (this.valid && (!this.isSpectator() || !this.touchingUnloadedChunk())) { // Paper - don't tick dead players that are not in the world currently (pending respawn)
+                 super.tick();
+@@ -2713,6 +2716,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     }
+ 
+     public void setServerLevel(final ServerLevel level) {
++        if (this.level() != level) this.storageFogCenter = null;
+         this.setLevel(level);
+         this.gameMode.setLevel(level);
+     }

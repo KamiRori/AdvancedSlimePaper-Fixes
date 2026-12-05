@@ -1,0 +1,37 @@
+--- a/net/minecraft/network/protocol/game/ClientboundLightUpdatePacketData.java
++++ b/net/minecraft/network/protocol/game/ClientboundLightUpdatePacketData.java
+@@ -85,6 +85,34 @@ public class ClientboundLightUpdatePacketData {
+         }
+     }
+ 
++    public ClientboundLightUpdatePacketData(ClientboundLightUpdatePacketData source) {
++        this.skyYMask = (BitSet) source.skyYMask.clone();
++        this.blockYMask = (BitSet) source.blockYMask.clone();
++        this.emptySkyYMask = (BitSet) source.emptySkyYMask.clone();
++        this.emptyBlockYMask = (BitSet) source.emptyBlockYMask.clone();
++        this.skyUpdates = Lists.newArrayList(source.skyUpdates);
++        this.blockUpdates = Lists.newArrayList(source.blockUpdates);
++    }
++
++    public void maskBuried(net.minecraft.world.level.Level level, int x, int z, SectionPos center, long salt) {
++        int bottom = level.getMinSectionY() - 1;
++        int sky = this.skyUpdates.size(), block = this.blockUpdates.size();
++        for (int i = level.getSectionsCount() + 1; i >= 0; --i) {
++            boolean hasSky = this.skyYMask.get(i), hasBlock = this.blockYMask.get(i);
++            if (hasSky) --sky;
++            if (hasBlock) --block;
++            if (!com.infernalsuite.asp.level.StorageFog.deep(level, bottom+i) || com.infernalsuite.asp.level.StorageFog.near(center,x,bottom+i,z)) continue;
++            if (hasSky) this.skyUpdates.remove(sky);
++            this.skyYMask.clear(i);
++            this.emptySkyYMask.set(i);
++            byte[] light = com.infernalsuite.asp.level.DecoyTerrain.slice(level, salt, x, bottom + i, z).light;
++            if (hasBlock) this.blockUpdates.remove(block);
++            if (light != null) this.blockUpdates.add(block, light);
++            this.blockYMask.set(i, light != null);
++            this.emptyBlockYMask.set(i, light == null);
++        }
++    }
++
+     public BitSet getSkyYMask() {
+         return this.skyYMask;
+     }
