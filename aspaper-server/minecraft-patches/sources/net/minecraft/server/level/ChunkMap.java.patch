@@ -1,0 +1,47 @@
+--- a/net/minecraft/server/level/ChunkMap.java
++++ b/net/minecraft/server/level/ChunkMap.java
+@@ -1060,7 +1060,11 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+         this.iteratingTrackerEntities = false;
+     }
+ 
++    public final com.infernalsuite.asp.level.PlayerOcclusion playerOcclusion =
++        com.infernalsuite.asp.level.PlayerOcclusion.ENABLED ? new com.infernalsuite.asp.level.PlayerOcclusion() : null;
++
+     private void newTrackerTick() {
++        if (this.playerOcclusion != null) this.playerOcclusion.beginTick(this.level);
+         this.iteratingTrackerEntities = true;
+         try {
+             final ca.spottedleaf.moonrise.common.list.ReferenceList<net.minecraft.world.entity.Entity> trackerEntities = this.trackerEntities;
+@@ -1079,6 +1083,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+             }
+         } finally {
+             this.iteratingTrackerEntities = false;
++            if (this.playerOcclusion != null) this.playerOcclusion.endTick(this.level);
+         }
+     }
+     // Paper end - optimise entity tracker
+@@ -1370,6 +1375,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+             org.spigotmc.AsyncCatcher.catchOp("player tracker clear"); // Spigot
+             if (this.seenBy.remove(player.connection)) {
+                 this.serverEntity.removePairing(player);
++                if (playerOcclusion != null && this.entity instanceof ServerPlayer target) playerOcclusion.pairingChanged(player, target, false);
+                 if (this.seenBy.isEmpty()) {
+                     ChunkMap.this.level.debugSynchronizers().dropEntity(this.entity);
+                 }
+@@ -1406,11 +1412,16 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+                     visibleToPlayer = false;
+                 }
+                 // CraftBukkit end
++                if (visibleToPlayer && playerOcclusion != null && this.entity instanceof ServerPlayer target
++                        && !player.isSpectator() && !target.isSpectator()) {
++                    visibleToPlayer = playerOcclusion.visible(player, target);
++                }
+                 if (visibleToPlayer) {
+                     if (this.seenBy.add(player.connection)) {
+                         // Paper start - entity tracking events
+                         if (io.papermc.paper.event.player.PlayerTrackEntityEvent.getHandlerList().getRegisteredListeners().length == 0 || new io.papermc.paper.event.player.PlayerTrackEntityEvent(player.getBukkitEntity(), this.entity.getBukkitEntity()).callEvent()) {
+                         this.serverEntity.addPairing(player);
++                        if (playerOcclusion != null && this.entity instanceof ServerPlayer target) playerOcclusion.pairingChanged(player, target, true);
+                         if (this.seenBy.size() == 1) {
+                             ChunkMap.this.level.debugSynchronizers().registerEntity(this.entity);
+                         }

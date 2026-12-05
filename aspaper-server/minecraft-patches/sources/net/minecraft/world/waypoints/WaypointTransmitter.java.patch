@@ -1,0 +1,12 @@
+--- a/net/minecraft/world/waypoints/WaypointTransmitter.java
++++ b/net/minecraft/world/waypoints/WaypointTransmitter.java
+@@ -21,6 +21,9 @@ public interface WaypointTransmitter extends Waypoint {
+ 
+     static boolean doesSourceIgnoreReceiver(final LivingEntity source, final ServerPlayer receiver) {
+         if (!receiver.getBukkitEntity().canSee(source.getBukkitEntity())) return true; // Paper - ignore if entity is hidden from player
++        // Player waypoints carry independent coordinates, even outside the entity tracking range.
++        if (com.infernalsuite.asp.level.PlayerOcclusion.ENABLED && source instanceof ServerPlayer target && !receiver.isSpectator()
++            && !receiver.level().getChunkSource().chunkMap.playerOcclusion.permitsWaypoint(receiver, target)) return true;
+         if (receiver.isSpectator()) {
+             return false;
+         } else if (!source.isSpectator() && !source.hasIndirectPassenger(receiver)) {

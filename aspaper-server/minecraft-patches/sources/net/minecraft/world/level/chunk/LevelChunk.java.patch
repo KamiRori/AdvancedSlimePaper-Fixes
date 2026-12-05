@@ -1,0 +1,26 @@
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -379,6 +379,8 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+         if (oldState == state) {
+             return null;
+         }
++        if (com.infernalsuite.asp.level.PlayerOcclusion.ENABLED && this.loaded
++                && com.infernalsuite.asp.level.PlayerOcclusion.changesOcclusion(oldState, state)) this.invalidatePlayerOcclusion();
+ 
+         Block newBlock = state.getBlock();
+         this.heightmaps.get(Heightmap.Types.MOTION_BLOCKING).update(localX, y, localZ, state);
+@@ -747,7 +749,14 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+         }
+     }
+ 
++    private void invalidatePlayerOcclusion() {
++        if (com.infernalsuite.asp.level.PlayerOcclusion.ENABLED && this.level instanceof ServerLevel serverLevel) {
++            serverLevel.getChunkSource().chunkMap.playerOcclusion.invalidateChunk(this.chunkPos.x(), this.chunkPos.z());
++        }
++    }
++
+     public void setLoaded(final boolean loaded) {
++        this.invalidatePlayerOcclusion();
+         this.loaded = loaded;
+     }
+ 

@@ -1,0 +1,15 @@
+--- a/net/minecraft/server/waypoints/ServerWaypointManager.java
++++ b/net/minecraft/server/waypoints/ServerWaypointManager.java
+@@ -121,6 +121,12 @@ public class ServerWaypointManager implements WaypointManager<WaypointTransmitte
+     // Paper end - optimize ServerWaypointManager with locator bar disabled
+     }
+ 
++    public void refreshTrackedPlayer(final ServerPlayer viewer, final ServerPlayer target) {
++        if (this.locatorBarEnabled && this.players.contains(viewer) && this.waypoints.contains(target)) {
++            this.createConnection(viewer, target);
++        }
++    }
++
+     private void createConnection(final ServerPlayer player, final WaypointTransmitter waypoint) {
+         if (player != waypoint) {
+             if (isLocatorBarEnabledFor(player)) {
