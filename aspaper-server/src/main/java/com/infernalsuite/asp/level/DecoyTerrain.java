@@ -286,8 +286,9 @@ public final class DecoyTerrain {
     }
 
     static @Nullable Placement placement(Level level, long salt, int cellX, int cellZ) {
+        if (!BomisuAntiEspConfig.fakeStashesEnabled()) return null;
         int bottom = level.getMinSectionY();
-        int top = Math.floorDiv(level.getSeaLevel() - 8, 16); // exclusive
+        int top = Math.floorDiv(StorageFog.effectiveSeaLevel(level) - 8, 16); // exclusive
         long seed = mix(salt ^ ((long)cellX * 341873128712L) ^ ((long)cellZ * 132897987541L));
         Blueprint layout = STRUCTURES.get(pick(seed, STRUCTURES.size()));
         int verticalChoices = top - bottom - layout.height;
@@ -314,7 +315,13 @@ public final class DecoyTerrain {
                 return spawners[pick(spawner >>> 16, spawners.length)];
             }
         }
-        long chest = mix(salt ^ (cx * 73428767L) ^ (cz * 912931L) ^ (sy * 357239L));
-        return (chest & 31) == 0 ? CHESTS[pick(chest >>> 5, CHESTS.length)] : ROCK;
+        if (BomisuAntiEspConfig.fakeStashesEnabled()) {
+            long chest = mix(salt ^ (cx * 73428767L) ^ (cz * 912931L) ^ (sy * 357239L));
+            int chestRarity = BomisuAntiEspConfig.fakeStashChestRarity();
+            if (pick(chest, chestRarity) == 0) {
+                return CHESTS[pick(chest >>> 16, CHESTS.length)];
+            }
+        }
+        return ROCK;
     }
 }

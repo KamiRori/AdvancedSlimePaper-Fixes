@@ -29,8 +29,25 @@ public final class StorageFog {
         return Math.abs(center.x()-x) <= 1 && Math.abs(center.y()-y) <= 1 && Math.abs(center.z()-z) <= 1;
     }
 
+    public static boolean isOverworldLike(Level level) {
+        if (level.dimension() == Level.OVERWORLD) return true;
+        if (level instanceof net.minecraft.server.level.ServerLevel sl) {
+            return sl.getTypeKey() == net.minecraft.world.level.dimension.LevelStem.OVERWORLD;
+        }
+        return level.dimension() != Level.NETHER && level.dimension() != Level.END;
+    }
+
+    public static int effectiveSeaLevel(Level level) {
+        int configured = BomisuAntiEspConfig.decoySeaLevel();
+        if (configured != Integer.MIN_VALUE) return configured;
+        int sea = level.getSeaLevel();
+        // ASP SlimeWorld (FlatLevelSource) defaults seaLevel to -63, which would disable underground decoys.
+        if (sea <= level.getMinY() + 16 && isOverworldLike(level)) return 63;
+        return sea;
+    }
+
     public static boolean deep(Level level, int sectionY) {
-        return level.dimension() == Level.OVERWORLD && (sectionY + 1) * 16 <= level.getSeaLevel() - 8;
+        return isOverworldLike(level) && (sectionY + 1) * 16 <= effectiveSeaLevel(level) - 8;
     }
 
     public static boolean mask(BlockState state) {
@@ -38,6 +55,12 @@ public final class StorageFog {
     }
 
     private static BlockState filler(Level level, int sy) {
+        if (level instanceof net.minecraft.server.level.ServerLevel sl) {
+            var stem = sl.getTypeKey();
+            if (stem == net.minecraft.world.level.dimension.LevelStem.NETHER) return Blocks.NETHERRACK.defaultBlockState();
+            if (stem == net.minecraft.world.level.dimension.LevelStem.END) return Blocks.END_STONE.defaultBlockState();
+            return (sy < 0 ? Blocks.DEEPSLATE : Blocks.STONE).defaultBlockState();
+        }
         if (level.dimension() == Level.NETHER) return Blocks.NETHERRACK.defaultBlockState();
         if (level.dimension() == Level.END) return Blocks.END_STONE.defaultBlockState();
         return (sy < 0 ? Blocks.DEEPSLATE : Blocks.STONE).defaultBlockState();
@@ -214,7 +237,7 @@ public final class StorageFog {
             }
             return kept == null ? bundle : kept.isEmpty() ? null : new ClientboundBundlePacket(kept);
         }
-        if (packet instanceof ClientboundLightUpdatePacket p && player.level().dimension() == Level.OVERWORLD) {
+        if (packet instanceof ClientboundLightUpdatePacket p && isOverworldLike(player.level())) {
             return new ClientboundLightUpdatePacket(p, player);
         }
         if (packet instanceof ClientboundBlockEntityDataPacket p && hidden(player, p.getPos())) {

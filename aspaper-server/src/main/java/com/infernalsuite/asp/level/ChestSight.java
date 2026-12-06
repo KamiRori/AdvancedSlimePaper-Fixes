@@ -297,7 +297,7 @@ public final class ChestSight {
             column.watchedSkyChunks.clear();
             column.skyVersion = version;
             column.skyValid = true;
-            int high = (viewer.level().getSeaLevel() + 47) & ~15;
+            int high = (StorageFog.effectiveSeaLevel(viewer.level()) + 47) & ~15;
             int w = eye.y >= high ? 16 : 8;
             int x = net.minecraft.util.Mth.floor(eye.x) & -w, y = net.minecraft.util.Mth.floor(eye.y) & ~7, z = net.minecraft.util.Mth.floor(eye.z) & -w;
             column.skyEyes = new AABB(x, y, z, x + w, y + 8, z + w);

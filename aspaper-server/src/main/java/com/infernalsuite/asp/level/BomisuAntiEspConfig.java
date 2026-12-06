@@ -75,6 +75,15 @@ public final class BomisuAntiEspConfig {
             # Uwaga: kazdy blok z raytrace.blocks jest maskowany automatycznie.
             extra-masked-blocks: []
 
+            fake-stashes:
+              # Czy generowac falszywe podziemne stashe (zakopane fake skrzynki + podziemne struktury mineshaft/stronghold/trial)
+              enabled: true
+              # Poziom morza ponizej ktorego dzialaja podziemne fake stashe i fake spawnery.
+              # "auto" = uzywa poziomu morza swiata (a dla aren SlimeWorld / flat z domyslnym -63 uzywa 63).
+              sea-level: "auto"
+              # Co ile ukrytych glebokich sekcji pojawia sie zakopana fake skrzynia (min 4; domyslnie 32)
+              chest-rarity: 32
+
             fake-spawners:
               # Czy generowac falszywe spawnery pod ziemia w ukrytych sekcjach (dla zmylenia SpawnerESP / X-ray)
               enabled: true
@@ -93,6 +102,9 @@ public final class BomisuAntiEspConfig {
     public static final class Snapshot {
         public final Set<Block> raytraceBlocks;
         public final Set<Block> maskedBlocks;
+        public final boolean fakeStashesEnabled;
+        public final int decoySeaLevel; // Integer.MIN_VALUE = auto
+        public final int fakeStashChestRarity;
         public final boolean fakeSpawnersEnabled;
         public final int fakeSpawnersRarity;
         public final boolean fakeSpawnersDungeonRoom;
@@ -102,6 +114,9 @@ public final class BomisuAntiEspConfig {
         Snapshot(
             Set<Block> raytraceBlocks,
             Set<Block> maskedBlocks,
+            boolean fakeStashesEnabled,
+            int decoySeaLevel,
+            int fakeStashChestRarity,
             boolean fakeSpawnersEnabled,
             int fakeSpawnersRarity,
             boolean fakeSpawnersDungeonRoom,
@@ -110,6 +125,9 @@ public final class BomisuAntiEspConfig {
         ) {
             this.raytraceBlocks = raytraceBlocks;
             this.maskedBlocks = maskedBlocks;
+            this.fakeStashesEnabled = fakeStashesEnabled;
+            this.decoySeaLevel = decoySeaLevel;
+            this.fakeStashChestRarity = fakeStashChestRarity;
             this.fakeSpawnersEnabled = fakeSpawnersEnabled;
             this.fakeSpawnersRarity = fakeSpawnersRarity;
             this.fakeSpawnersDungeonRoom = fakeSpawnersDungeonRoom;
@@ -189,6 +207,18 @@ public final class BomisuAntiEspConfig {
         return get().maskedBlocks.contains(block)
             || block instanceof FlowerPotBlock
             || block instanceof AbstractCauldronBlock;
+    }
+
+    public static boolean fakeStashesEnabled() {
+        return get().fakeStashesEnabled;
+    }
+
+    public static int decoySeaLevel() {
+        return get().decoySeaLevel;
+    }
+
+    public static int fakeStashChestRarity() {
+        return get().fakeStashChestRarity;
     }
 
     public static boolean fakeSpawnersEnabled() {
@@ -318,6 +348,22 @@ public final class BomisuAntiEspConfig {
         masked.addAll(raytraced);
         for (String entry : extraMaskedEntries) addEntry(masked, entry);
 
+        boolean fakeStashesEnabled = yaml.getBoolean("fake-stashes.enabled", true);
+        int decoySeaLevel = Integer.MIN_VALUE;
+        if (yaml.isInt("fake-stashes.sea-level")) {
+            decoySeaLevel = yaml.getInt("fake-stashes.sea-level");
+        } else if (yaml.isString("fake-stashes.sea-level")) {
+            String rawSea = yaml.getString("fake-stashes.sea-level", "auto").trim();
+            if (!rawSea.equalsIgnoreCase("auto") && !rawSea.isEmpty()) {
+                try {
+                    decoySeaLevel = Integer.parseInt(rawSea);
+                } catch (NumberFormatException ignored) {
+                    LOGGER.warn("[BomisuAntiESP] Invalid fake-stashes.sea-level value '{}', using auto", rawSea);
+                }
+            }
+        }
+        int fakeStashChestRarity = Math.max(4, yaml.getInt("fake-stashes.chest-rarity", 32));
+
         boolean fakeSpawnersEnabled = yaml.getBoolean("fake-spawners.enabled", true);
         int rarity = Math.max(4, yaml.getInt("fake-spawners.rarity", 256));
         boolean dungeonRoom = yaml.getBoolean("fake-spawners.dungeon-room", true);
@@ -343,6 +389,9 @@ public final class BomisuAntiEspConfig {
         return new Snapshot(
             Set.copyOf(raytraced),
             Set.copyOf(masked),
+            fakeStashesEnabled,
+            decoySeaLevel,
+            fakeStashChestRarity,
             fakeSpawnersEnabled,
             rarity,
             dungeonRoom,
@@ -367,9 +416,15 @@ public final class BomisuAntiEspConfig {
                 }))
                 .then(Commands.literal("info").executes(ctx -> {
                     Snapshot s = get();
+                    var level = ctx.getSource().getLevel();
+                    String worldInfo = level != null
+                        ? " | Swiat " + level.dimension().identifier() + ": decoys=" + StorageFog.isOverworldLike(level) + ", seaLevel=" + StorageFog.effectiveSeaLevel(level)
+                        : "";
                     ctx.getSource().sendSuccess(() -> Component.literal(
                         "[BomisuAntiESP] Raytrace (" + s.raytraceBlocks.size() + " blokow): " + s.configuredRaytraceEntries
-                            + " | Fake spawnery: " + (s.fakeSpawnersEnabled ? "ON (rarity=1/" + s.fakeSpawnersRarity + ", dungeon=" + s.fakeSpawnersDungeonRoom + ", mobs=" + s.fakeSpawnerMobs + ")" : "OFF")
+                            + " | Fake stashe: " + (s.fakeStashesEnabled ? "ON (1/" + s.fakeStashChestRarity + ")" : "OFF")
+                            + " | Fake spawnery: " + (s.fakeSpawnersEnabled ? "ON (1/" + s.fakeSpawnersRarity + ", dungeon=" + s.fakeSpawnersDungeonRoom + ", mobs=" + s.fakeSpawnerMobs + ")" : "OFF")
+                            + worldInfo
                     ), false);
                     return 1;
                 }))

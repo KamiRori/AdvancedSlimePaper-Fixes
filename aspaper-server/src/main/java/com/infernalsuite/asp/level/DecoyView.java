@@ -97,7 +97,7 @@ public final class DecoyView {
     }
 
     public Column prepare(ServerPlayer viewer, LevelChunk chunk) {
-        if (viewer.level().dimension() != Level.OVERWORLD) return REAL;
+        if (!StorageFog.isOverworldLike(viewer.level())) return REAL;
         int x = chunk.getPos().x(), z = chunk.getPos().z();
         long key = chunk.getPos().pack();
         if (!viewer.level().getServer().isSameThread()) {
@@ -114,7 +114,13 @@ public final class DecoyView {
 
     private void updateEye(ServerPlayer viewer) {
         Vec3 eye = viewer.getEyePosition();
-        if (evaluation == null || !evaluation.geometry.valid || !evaluation.geometry.eyeCell.contains(eye)) {
+        if (evaluation == null || evaluation.level != viewer.level() || !evaluation.geometry.valid || !evaluation.geometry.eyeCell.contains(eye)) {
+            if (evaluation != null && evaluation.level != viewer.level()) {
+                sent.clear();
+                mainSent.clear();
+                promotions.clear();
+                withdrawals.clear();
+            }
             evaluation = new Evaluation(viewer, viewer.level().getChunkSource().fogGeometry.get(viewer, eye));
             refresh = true;
         }
@@ -127,7 +133,7 @@ public final class DecoyView {
     }
 
     void prepareTick(ServerPlayer viewer) {
-        if (viewer.level().dimension() != Level.OVERWORLD) return;
+        if (!StorageFog.isOverworldLike(viewer.level())) return;
         updateEye(viewer);
         if (mainSent.isEmpty()) return;
         // Opening a wall invalidates its proof immediately, even for a stationary viewer.
@@ -145,7 +151,7 @@ public final class DecoyView {
 
     /** Safe to execute in a world-frozen parallel barrier; touches only this viewer's DecoyView and synchronized Geometry cache. */
     void computeTick(ServerPlayer viewer) {
-        if (viewer.level().dimension() != Level.OVERWORLD || mainSent.isEmpty() || !refresh) return;
+        if (!StorageFog.isOverworldLike(viewer.level()) || mainSent.isEmpty() || !refresh) return;
         var loader = viewer.moonrise$getChunkLoader();
         if (loader == null) return;
         refresh = false;
@@ -173,7 +179,7 @@ public final class DecoyView {
     }
 
     void finishTick(ServerPlayer viewer) {
-        if (viewer.level().dimension() != Level.OVERWORLD) return;
+        if (!StorageFog.isOverworldLike(viewer.level())) return;
         var loader = viewer.moonrise$getChunkLoader();
         if (loader == null) return;
         if (!withdrawals.isEmpty()) {
@@ -230,7 +236,7 @@ public final class DecoyView {
 
         private Column evaluateColumn(int cx, int cz) {
             int bottom = level.getMinSectionY();
-            int top = Math.min(level.getMaxSectionY() + 1, Math.floorDiv(level.getSeaLevel() - 8, 16));
+            int top = Math.min(level.getMaxSectionY() + 1, Math.floorDiv(StorageFog.effectiveSeaLevel(level) - 8, 16));
             if (top <= bottom) return REAL;
             var modes = new byte[top - bottom];
             int cellX = Math.floorDiv(cx, DecoyTerrain.CELL), cellZ = Math.floorDiv(cz, DecoyTerrain.CELL);
@@ -286,7 +292,7 @@ public final class DecoyView {
 
         private synchronized Geometry get(ServerPlayer viewer, Vec3 eye) {
             ServerLevel level = viewer.level();
-            int high = (level.getSeaLevel() + 47) & ~15;
+            int high = (StorageFog.effectiveSeaLevel(level) + 47) & ~15;
             int width = eye.y >= high ? 64 : 8, height = eye.y >= high ? 16 : 8;
             int x = Mth.floor(eye.x) & -width, y = Mth.floor(eye.y) & -height, z = Mth.floor(eye.z) & -width;
             long key = SectionPos.asLong(x >> 3, y >> 3, z >> 3);
