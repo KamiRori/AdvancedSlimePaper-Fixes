@@ -1,6 +1,46 @@
 --- a/net/minecraft/network/protocol/game/ClientboundLightUpdatePacketData.java
 +++ b/net/minecraft/network/protocol/game/ClientboundLightUpdatePacketData.java
-@@ -85,6 +85,34 @@ public class ClientboundLightUpdatePacketData {
+@@ -29,6 +29,12 @@ public class ClientboundLightUpdatePacketData {
+         final @Nullable BitSet skyChangedLightSectionFilter,
+         final @Nullable BitSet blockChangedLightSectionFilter
+     ) {
++        this(chunkPos, lightEngine, skyChangedLightSectionFilter, blockChangedLightSectionFilter, null, null, null);
++    }
++
++    ClientboundLightUpdatePacketData(ChunkPos chunkPos, LevelLightEngine lightEngine, @Nullable BitSet skyChangedLightSectionFilter,
++            @Nullable BitSet blockChangedLightSectionFilter, net.minecraft.world.level.chunk.@Nullable LevelChunk chunk,
++            @Nullable SectionPos center, com.infernalsuite.asp.level.DecoyView.@Nullable Column view) {
+         this.skyYMask = new BitSet();
+         this.blockYMask = new BitSet();
+         this.emptySkyYMask = new BitSet();
+@@ -36,13 +42,24 @@ public class ClientboundLightUpdatePacketData {
+         this.skyUpdates = Lists.newArrayList();
+         this.blockUpdates = Lists.newArrayList();
+ 
++        var engine = lightEngine.starlight$getLightEngine();
++        boolean direct = chunk != null && engine.getAnyChunkNow(chunkPos.x(), chunkPos.z()) == chunk;
++        var skyNibbles = direct && engine.hasSkyLight() && chunk.isLightCorrect()
++            && chunk.getPersistedStatus().isOrAfter(net.minecraft.world.level.chunk.status.ChunkStatus.LIGHT)
++            && chunk.starlight$getSkyEmptinessMap() != null ? chunk.starlight$getSkyNibbles() : null;
++        var blockNibbles = direct && engine.hasBlockLight() ? chunk.starlight$getBlockNibbles() : null;
+         for (int sectionIndex = 0; sectionIndex < lightEngine.getLightSectionCount(); sectionIndex++) {
++            int sy = lightEngine.getMinLightSection() + sectionIndex;
++            if (view != null && center != null && view.synthetic(sy)
++                    && !com.infernalsuite.asp.level.StorageFog.near(center, chunkPos.x(), sy, chunkPos.z())) continue;
+             if (skyChangedLightSectionFilter == null || skyChangedLightSectionFilter.get(sectionIndex)) {
+-                this.prepareSectionData(chunkPos, lightEngine, LightLayer.SKY, sectionIndex, this.skyYMask, this.emptySkyYMask, this.skyUpdates);
++                if (!direct) this.prepareSectionData(chunkPos, lightEngine, LightLayer.SKY, sectionIndex, this.skyYMask, this.emptySkyYMask, this.skyUpdates);
++                else if (skyNibbles != null) addSnapshot(skyNibbles[sectionIndex].toVanillaNibble(), sectionIndex, this.skyYMask, this.emptySkyYMask, this.skyUpdates);
+             }
+ 
+             if (blockChangedLightSectionFilter == null || blockChangedLightSectionFilter.get(sectionIndex)) {
+-                this.prepareSectionData(chunkPos, lightEngine, LightLayer.BLOCK, sectionIndex, this.blockYMask, this.emptyBlockYMask, this.blockUpdates);
++                if (!direct) this.prepareSectionData(chunkPos, lightEngine, LightLayer.BLOCK, sectionIndex, this.blockYMask, this.emptyBlockYMask, this.blockUpdates);
++                else if (blockNibbles != null) addSnapshot(blockNibbles[sectionIndex].toVanillaNibble(), sectionIndex, this.blockYMask, this.emptyBlockYMask, this.blockUpdates);
+             }
+         }
+     }
+@@ -85,6 +102,65 @@ public class ClientboundLightUpdatePacketData {
          }
      }
  
@@ -13,23 +53,54 @@
 +        this.blockUpdates = Lists.newArrayList(source.blockUpdates);
 +    }
 +
-+    public void maskBuried(net.minecraft.world.level.Level level, int x, int z, SectionPos center, long salt) {
++    // Starlight already detached this nibble array under its publication lock.
++    private static void addSnapshot(@Nullable DataLayer snapshot, int index, BitSet present, BitSet empty, List<byte[]> updates) {
++        if (snapshot == null) return;
++        if (snapshot.isEmpty()) empty.set(index);
++        else {
++            present.set(index);
++            updates.add(snapshot.getData());
++        }
++    }
++
++    public void maskBuried(net.minecraft.world.level.Level level, int x, int z, SectionPos center, long salt, java.util.Map<Long, BitSet> sight, com.infernalsuite.asp.level.DecoyView.Column view) {
 +        int bottom = level.getMinSectionY() - 1;
 +        int sky = this.skyUpdates.size(), block = this.blockUpdates.size();
 +        for (int i = level.getSectionsCount() + 1; i >= 0; --i) {
 +            boolean hasSky = this.skyYMask.get(i), hasBlock = this.blockYMask.get(i);
 +            if (hasSky) --sky;
 +            if (hasBlock) --block;
-+            if (!com.infernalsuite.asp.level.StorageFog.deep(level, bottom+i) || com.infernalsuite.asp.level.StorageFog.near(center,x,bottom+i,z)) continue;
++            if (!view.synthetic(bottom+i) || com.infernalsuite.asp.level.StorageFog.near(center,x,bottom+i,z)) continue;
++            BitSet visible = sight.get(SectionPos.asLong(x, bottom + i, z));
++            byte[] skyLight = copyVisibleLight(null, visible, level, LightLayer.SKY, x, bottom + i, z);
 +            if (hasSky) this.skyUpdates.remove(sky);
-+            this.skyYMask.clear(i);
-+            this.emptySkyYMask.set(i);
-+            byte[] light = com.infernalsuite.asp.level.DecoyTerrain.slice(level, salt, x, bottom + i, z).light;
++            if (skyLight != null) this.skyUpdates.add(sky, skyLight);
++            this.skyYMask.set(i, skyLight != null);
++            this.emptySkyYMask.set(i, skyLight == null);
++            byte[] light = view.decorated(bottom + i) ? com.infernalsuite.asp.level.DecoyTerrain.slice(level, salt, x, bottom + i, z).light : null;
++            light = copyVisibleLight(light, visible, level, LightLayer.BLOCK, x, bottom + i, z);
 +            if (hasBlock) this.blockUpdates.remove(block);
 +            if (light != null) this.blockUpdates.add(block, light);
 +            this.blockYMask.set(i, light != null);
 +            this.emptyBlockYMask.set(i, light == null);
 +        }
++    }
++
++    private static byte @Nullable [] copyVisibleLight(byte @Nullable [] base, @Nullable BitSet visible, net.minecraft.world.level.Level level,
++                                                       LightLayer layer, int x, int y, int z) {
++        if (visible == null) return base;
++        byte[] result = base;
++        var pos = new net.minecraft.core.BlockPos.MutableBlockPos();
++        for (int i = visible.nextSetBit(0); i >= 0; i = visible.nextSetBit(i + 1)) {
++            pos.set((x << 4) + (i & 15), (y << 4) + (i >> 8), (z << 4) + ((i >> 4) & 15));
++            int shift = (i & 1) * 4;
++            int value = level.getBrightness(layer, pos);
++            int current = result == null ? 0 : (result[i >> 1] >> shift) & 15;
++            if (value == current) continue;
++            if (result == base) result = base == null ? new byte[2048] : base.clone();
++            result[i >> 1] = (byte)((result[i >> 1] & ~(15 << shift)) | (value << shift));
++        }
++        return result;
 +    }
 +
      public BitSet getSkyYMask() {

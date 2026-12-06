@@ -9,7 +9,7 @@
 +        this.z = source.z;
 +        this.lightData = new ClientboundLightUpdatePacketData(source.lightData);
 +        this.lightData.maskBuried(player.level(), this.x, this.z, com.infernalsuite.asp.level.StorageFog.center(player),
-+            com.infernalsuite.asp.level.StorageFog.salt(player));
++            com.infernalsuite.asp.level.StorageFog.salt(player), player.chestSight.snapshot(), player.decoyView.sent(this.x, this.z));
 +    }
 +
      private ClientboundLightUpdatePacket(final FriendlyByteBuf input) {

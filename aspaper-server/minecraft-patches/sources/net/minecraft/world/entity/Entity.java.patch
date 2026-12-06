@@ -1,0 +1,16 @@
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -5065,11 +5065,11 @@ public abstract class Entity
+             this.levelCallback.onMove();
+             if (!this.firstTick && this.level instanceof ServerLevel serverLevel && !this.isRemoved()) {
+                 if (this instanceof WaypointTransmitter waypoint && waypoint.isTransmittingWaypoint()) {
+-                    serverLevel.getWaypointManager().updateWaypoint(waypoint);
++                    serverLevel.getWaypointManager().waypointMoved(waypoint);
+                 }
+ 
+                 if (this instanceof ServerPlayer player && player.isReceivingWaypoints() && player.connection != null) {
+-                    serverLevel.getWaypointManager().updatePlayer(player);
++                    serverLevel.getWaypointManager().receiverMoved(player);
+                 }
+             }
+             // Paper start - Fix MC-44654

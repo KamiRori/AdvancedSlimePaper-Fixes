@@ -1,0 +1,47 @@
+--- a/net/minecraft/world/level/NaturalSpawner.java
++++ b/net/minecraft/world/level/NaturalSpawner.java
+@@ -53,6 +53,26 @@ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
+ 
+ public final class NaturalSpawner {
++    private static final boolean SPREAD_SPAWNS = Boolean.getBoolean("bomisu.spreadSpawns");
++
++    private static boolean spread(MobCategory category, long period) {
++        return SPREAD_SPAWNS && !category.isPersistent() && period >= 2 && period <= 16 && (period & (period - 1)) == 0;
++    }
++
++    /** Each chunk still gets one opportunity per configured period, without synchronizing the whole world. */
++    public static @Nullable List<List<MobCategory>> spawnPhases(ServerLevel level, List<MobCategory> categories) {
++        if (!SPREAD_SPAWNS || categories.isEmpty()) return null;
++        List<List<MobCategory>> phases = new ArrayList<>(16);
++        for (int i = 0; i < 16; ++i) phases.add(new ArrayList<>(categories.size()));
++        for (MobCategory category : categories) {
++            long period = level.ticksPerSpawnCategory.getLong(org.bukkit.craftbukkit.util.CraftSpawnCategory.toBukkit(category));
++            int mask = spread(category, period) ? (int)period - 1 : 0;
++            for (int i = 0; i < 16; ++i) {
++                if (((level.getGameTime() + i) & mask) == 0) phases.get(i).add(category);
++            }
++        }
++        return phases;
++    }
+     private static final Logger LOGGER = LogUtils.getLogger();
+     private static final int MIN_SPAWN_DISTANCE = 24;
+     public static final int SPAWN_DISTANCE_CHUNK = 8;
+@@ -139,7 +159,8 @@ public final class NaturalSpawner {
+             int limit = mobCategory.getMaxInstancesPerChunk();
+             org.bukkit.entity.SpawnCategory spawnCategory = org.bukkit.craftbukkit.util.CraftSpawnCategory.toBukkit(mobCategory);
+             if (org.bukkit.craftbukkit.util.CraftSpawnCategory.isValidForLimits(spawnCategory)) {
+-                spawnThisTick = level.ticksPerSpawnCategory.getLong(spawnCategory) != 0 && worlddata.getGameTime() % level.ticksPerSpawnCategory.getLong(spawnCategory) == 0;
++                long period = level.ticksPerSpawnCategory.getLong(spawnCategory);
++                spawnThisTick = period != 0 && (spread(mobCategory, period) || worlddata.getGameTime() % period == 0);
+                 limit = level.getWorld().getSpawnLimit(spawnCategory);
+             }
+ 
+@@ -182,6 +203,7 @@ public final class NaturalSpawner {
+                     final net.minecraft.server.level.ServerPlayer[] backingSet = inRange.getRawDataUnchecked();
+                     for (int k = 0, len = inRange.size(); k < len; k++) {
+                         minDiff = Math.min(limit - level.getChunkSource().chunkMap.getMobCountNear(backingSet[k], mobCategory), minDiff);
++                        if (minDiff <= 0) break;
+                     }
+                 }
+ 

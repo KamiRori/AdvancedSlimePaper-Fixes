@@ -132,8 +132,8 @@ public final class PlayerOcclusion {
                 pair.corridor = null;
                 pair.coveredSince = -1;
             }
-            viewer.level().getWaypointManager().refreshTrackedPlayer(viewer, target);
         }
+        if (pair != null || !paired) viewer.level().getWaypointManager().refreshTrackedPlayer(viewer, target);
     }
 
     /** Waypoints update separately from (sometimes before) the tracker. Never grant sight here. */
@@ -244,6 +244,12 @@ public final class PlayerOcclusion {
         pair.maxX = Mth.floor(Math.max(pair.eye.x, pair.box.maxX) + 2) >> 4;
         pair.minZ = Mth.floor(Math.min(pair.eye.z, pair.box.minZ) - 2) >> 4;
         pair.maxZ = Mth.floor(Math.max(pair.eye.z, pair.box.maxZ) + 2) >> 4;
+        if (pair.corridor != null) {
+            pair.minX = Math.min(pair.minX, Mth.floor(pair.corridor.minX) >> 4);
+            pair.maxX = Math.max(pair.maxX, Mth.ceil(pair.corridor.maxX) - 1 >> 4);
+            pair.minZ = Math.min(pair.minZ, Mth.floor(pair.corridor.minZ) >> 4);
+            pair.maxZ = Math.max(pair.maxZ, Mth.ceil(pair.corridor.maxZ) - 1 >> 4);
+        }
         pair.revision = revision;
         pair.checked = tick;
         ++checks;
@@ -267,6 +273,22 @@ public final class PlayerOcclusion {
         AABB region = new AABB(eye, center).inflate(0.75, 0.25, 0.75);
         BlockPos min = BlockPos.containing(region.minX, region.minY, region.minZ);
         BlockPos max = BlockPos.containing(region.maxX, region.maxY, region.maxZ);
+        int x0 = min.getX() >> 4, y0 = min.getY() >> 4, z0 = min.getZ() >> 4;
+        int x1 = max.getX() >> 4, y1 = max.getY() >> 4, z1 = max.getZ() >> 4;
+        if (y0 >= level.getMinSectionY() && y1 <= level.getMaxSectionY()
+                && (long)(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) <= 128) {
+            boolean empty = true;
+            search: for (int x = x0; x <= x1; x++) {
+                for (int z = z0; z <= z1; z++) {
+                    var chunk = level.getChunkSource().getChunkAtIfLoadedImmediately(x, z);
+                    if (chunk == null) { empty = false; break search; }
+                    for (int y = y0; y <= y1; y++) {
+                        if (!chunk.getSection(chunk.getSectionIndexFromSectionY(y)).hasOnlyAir()) { empty = false; break search; }
+                    }
+                }
+            }
+            if (empty) return new AABB(x0 * 16, y0 * 16, z0 * 16, (x1 + 1) * 16, (y1 + 1) * 16, (z1 + 1) * 16);
+        }
         if ((long)(1 + max.getX() - min.getX()) * (1 + max.getY() - min.getY()) * (1 + max.getZ() - min.getZ()) > 128) return null;
         for (BlockPos pos : BlockPos.betweenClosed(min, max)) {
             BlockState state = level.getBlockStateIfLoaded(pos);

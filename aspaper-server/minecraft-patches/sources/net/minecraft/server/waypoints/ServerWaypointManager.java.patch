@@ -1,9 +1,96 @@
 --- a/net/minecraft/server/waypoints/ServerWaypointManager.java
 +++ b/net/minecraft/server/waypoints/ServerWaypointManager.java
-@@ -121,6 +121,12 @@ public class ServerWaypointManager implements WaypointManager<WaypointTransmitte
+@@ -18,6 +18,9 @@ import net.minecraft.world.waypoints.WaypointTransmitter;
+ public class ServerWaypointManager implements WaypointManager<WaypointTransmitter> {
+     private final Set<WaypointTransmitter> waypoints = new HashSet<>();
+     private final Set<ServerPlayer> players = new HashSet<>();
++    private final Set<WaypointTransmitter> movedWaypoints = new it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<>();
++    private final Set<ServerPlayer> movedReceivers = new it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<>();
++    private final Set<ServerPlayer> spectatorRows = new it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<>();
+     private final Table<ServerPlayer, WaypointTransmitter, WaypointTransmitter.Connection> connections = HashBasedTable.create();
+     // Paper start - optimize ServerWaypointManager with locator bar disabled
+     public boolean locatorBarEnabled; // Avoid a gamerule lookup for each player
+@@ -56,6 +59,7 @@ public class ServerWaypointManager implements WaypointManager<WaypointTransmitte
+ 
+     @Override
+     public void untrackWaypoint(final WaypointTransmitter waypoint) {
++        this.movedWaypoints.remove(waypoint);
+         this.connections.column(waypoint).forEach((player, connection) -> connection.disconnect());
+         Tables.transpose(this.connections).row(waypoint).clear();
+         this.waypoints.remove(waypoint);
+@@ -90,6 +94,8 @@ public class ServerWaypointManager implements WaypointManager<WaypointTransmitte
+     }
+ 
+     public void removePlayer(final ServerPlayer player) {
++        this.movedReceivers.remove(player);
++        this.spectatorRows.remove(player);
+         this.connections.row(player).values().removeIf(connection -> {
+             connection.disconnect();
+             return true;
+@@ -99,6 +105,9 @@ public class ServerWaypointManager implements WaypointManager<WaypointTransmitte
+     }
+ 
+     public void breakAllConnections() {
++        this.movedReceivers.clear();
++        this.movedWaypoints.clear();
++        this.spectatorRows.clear();
+         this.connections.values().forEach(WaypointTransmitter.Connection::disconnect);
+         this.connections.clear();
+     }
+@@ -121,10 +130,67 @@ public class ServerWaypointManager implements WaypointManager<WaypointTransmitte
      // Paper end - optimize ServerWaypointManager with locator bar disabled
      }
  
++    public void waypointMoved(final WaypointTransmitter waypoint) {
++        if (this.locatorBarEnabled && this.waypoints.contains(waypoint)) this.movedWaypoints.add(waypoint);
++    }
++
++    public void receiverMoved(final ServerPlayer player) {
++        if (this.locatorBarEnabled && this.players.contains(player)) this.movedReceivers.add(player);
++    }
++
++    // Both endpoints can move several times in one tick. Send only their final, visibility-checked position.
++    public void flushMovement() {
++        if (this.movedReceivers.isEmpty() && this.movedWaypoints.isEmpty()) return;
++        if (this.locatorBarEnabled) {
++            java.util.ArrayList<ServerPlayer> spectators = null;
++            for (ServerPlayer viewer : this.players) {
++                if (viewer.isSpectator()) {
++                    if (spectators == null) spectators = new java.util.ArrayList<>();
++                    spectators.add(viewer);
++                } else if (this.spectatorRows.remove(viewer)) {
++                    this.updatePlayer(viewer); // Remove any spectator-only connections outside tracking range.
++                }
++            }
++            var targets = this.movedReceivers.isEmpty() ? this.movedWaypoints : this.waypoints;
++            for (WaypointTransmitter target : targets) {
++                boolean moved = this.movedWaypoints.contains(target);
++                if (com.infernalsuite.asp.level.PlayerOcclusion.ENABLED && target instanceof ServerPlayer source) {
++                    // A normal receiver can only be granted a player waypoint for an actual entity pairing.
++                    var tracker = source.moonrise$getTrackedEntity();
++                    if (tracker != null) {
++                        for (var listener : tracker.seenBy) {
++                            ServerPlayer viewer = listener.getPlayer();
++                            if (!viewer.isSpectator() && this.players.contains(viewer)) this.updateMoved(viewer, target, moved);
++                        }
++                    }
++                    if (spectators != null) for (ServerPlayer viewer : spectators) this.updateMoved(viewer, target, moved);
++                } else {
++                    for (ServerPlayer viewer : this.players) this.updateMoved(viewer, target, moved);
++                }
++            }
++        }
++        this.movedReceivers.clear();
++        this.movedWaypoints.clear();
++    }
++
++    private void updateMoved(ServerPlayer viewer, WaypointTransmitter target, boolean sourceMoved) {
++        if (viewer == target || (!sourceMoved && !this.movedReceivers.contains(viewer))) return;
++        var existing = this.connections.get(viewer, target);
++        if (existing != null) this.updateConnection(viewer, target, existing);
++        else this.createConnection(viewer, target);
++    }
++
 +    public void refreshTrackedPlayer(final ServerPlayer viewer, final ServerPlayer target) {
 +        if (this.locatorBarEnabled && this.players.contains(viewer) && this.waypoints.contains(target)) {
 +            this.createConnection(viewer, target);
@@ -13,3 +100,8 @@
      private void createConnection(final ServerPlayer player, final WaypointTransmitter waypoint) {
          if (player != waypoint) {
              if (isLocatorBarEnabledFor(player)) {
+                 waypoint.makeWaypointConnectionWith(player).ifPresentOrElse(connection -> {
++                    if (player.isSpectator()) this.spectatorRows.add(player);
+                     this.connections.put(player, waypoint, connection);
+                     connection.connect();
+                 }, () -> {

@@ -1,0 +1,37 @@
+--- a/net/minecraft/world/level/EntityGetter.java
++++ b/net/minecraft/world/level/EntityGetter.java
+@@ -119,6 +119,34 @@ public interface EntityGetter extends ca.spottedleaf.moonrise.patches.chunk_syst
+     // Paper end - Affects Spawning API
+ 
+     default @Nullable Player getNearestPlayer(final double x, final double y, final double z, final double range, final @Nullable Predicate<Entity> predicate) {
++        // Spawn/despawn queries need an exact nearest player, but usually find one inside the local spatial index.
++        if ((predicate == EntitySelector.NO_SPECTATORS || predicate == EntitySelector.PLAYER_AFFECTS_SPAWNING)
++                && this instanceof net.minecraft.server.level.ServerLevel level && level.players().size() > 32 && level.getServer().isSameThread()) {
++            var nearby = level.moonrise$getNearbyPlayers().getPlayersByBlock(net.minecraft.util.Mth.floor(x), net.minecraft.util.Mth.floor(z),
++                ca.spottedleaf.moonrise.common.misc.NearbyPlayers.NearbyMapType.GENERAL_SMALL);
++            int radius = ca.spottedleaf.moonrise.common.misc.NearbyPlayers.GENERAL_SMALL_AREA_VIEW_DISTANCE_BLOCKS;
++            double limit = range >= 0.0 ? Math.min(range, radius) : radius;
++            double bestLocal = limit * limit;
++            Player local = null;
++            boolean tied = false;
++            if (nearby != null) {
++                var players = nearby.getRawDataUnchecked();
++                for (int i = 0, size = nearby.size(); i < size; i++) {
++                    Player player = players[i];
++                    double distance = player.distanceToSqr(x, y, z);
++                    if (distance <= bestLocal && predicate.test(player)) {
++                        if (distance == bestLocal) tied = true;
++                        else {
++                            bestLocal = distance;
++                            local = player;
++                            tied = false;
++                        }
++                    }
++                }
++            }
++            // Ties retain the original world-list order, even after a teleport.
++            if (!tied && (local != null || (range >= 0.0 && range <= radius))) return local;
++        }
+         double best = -1.0;
+         Player result = null;
+ 

@@ -1,6 +1,6 @@
 --- a/net/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket.java
 +++ b/net/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket.java
-@@ -47,13 +47,21 @@ public class ClientboundLevelChunkWithLightPacket implements Packet<ClientGamePa
+@@ -47,13 +47,24 @@ public class ClientboundLevelChunkWithLightPacket implements Packet<ClientGamePa
          final @Nullable BitSet blockChangedLightSectionFilter,
          final boolean modifyBlocks
      ) {
@@ -15,11 +15,15 @@
          this.z = chunkPos.z();
          io.papermc.paper.antixray.ChunkPacketInfo<net.minecraft.world.level.block.state.BlockState> chunkPacketInfo = modifyBlocks ? levelChunk.getLevel().chunkPacketBlockController.getChunkPacketInfo(this, levelChunk) : null; // Paper - Anti-Xray
 -        this.chunkData = new ClientboundLevelChunkPacketData(levelChunk, chunkPacketInfo); // Paper - Anti-Xray
+-        this.lightData = new ClientboundLightUpdatePacketData(chunkPos, lightEngine, skyChangedLightSectionFilter, blockChangedLightSectionFilter);
 +        var center = viewer == null ? null : com.infernalsuite.asp.level.StorageFog.center(viewer);
 +        long salt = viewer == null ? 0 : com.infernalsuite.asp.level.StorageFog.salt(viewer);
-+        this.chunkData = new ClientboundLevelChunkPacketData(levelChunk, chunkPacketInfo, center, salt);
-         this.lightData = new ClientboundLightUpdatePacketData(chunkPos, lightEngine, skyChangedLightSectionFilter, blockChangedLightSectionFilter);
-+        if (center != null) this.lightData.maskBuried(levelChunk.getLevel(), chunkPos.x(), chunkPos.z(), center, salt);
++        if (viewer != null) viewer.chestSight.prepare(viewer, levelChunk);
++        java.util.Map<Long, BitSet> sight = viewer == null ? java.util.Map.of() : viewer.chestSight.snapshot();
++        var view = viewer == null ? com.infernalsuite.asp.level.DecoyView.REAL : viewer.decoyView.prepare(viewer, levelChunk);
++        this.chunkData = new ClientboundLevelChunkPacketData(levelChunk, chunkPacketInfo, center, salt, sight, view);
++        this.lightData = new ClientboundLightUpdatePacketData(chunkPos, lightEngine, skyChangedLightSectionFilter, blockChangedLightSectionFilter, levelChunk, center, view);
++        if (center != null) this.lightData.maskBuried(levelChunk.getLevel(), chunkPos.x(), chunkPos.z(), center, salt, sight, view);
          levelChunk.getLevel().chunkPacketBlockController.modifyBlocks(this, chunkPacketInfo); // Paper - Anti-Xray - Modify blocks
      }
  

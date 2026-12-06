@@ -20,12 +20,13 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerFactory;
+import net.minecraft.world.phys.AABB;
 import org.jspecify.annotations.Nullable;
 
 /** Read-only captures of complete vanilla structures placed into stone in an isolated 26.2 world. */
 public final class DecoyTerrain {
-    private static final int CELL = 16; // chunks; an entire blueprint fits in one cell
-    private static final Slice ROCK = new Slice(new BlockState[0], new int[0], List.of(), null);
+    static final int CELL = 16; // chunks; an entire blueprint fits in one cell
+    static final Slice ROCK = new Slice(new BlockState[0], new int[0], List.of(), null);
     private static final Slice[] CHESTS = buriedChests();
     private static final List<Blueprint> STRUCTURES = List.of(
         read("mineshaft_1"), read("mineshaft_2"), read("stronghold_1"), read("stronghold_2"),
@@ -115,22 +116,41 @@ public final class DecoyTerrain {
         return (int) Long.remainderUnsigned(bits, count);
     }
 
-    public static Slice slice(Level level, long salt, int cx, int sy, int cz) {
+    record Placement(Blueprint layout, int cx, int sy, int cz) {
+        AABB bounds() {
+            return new AABB(cx * 16, sy * 16, cz * 16,
+                (cx + layout.width) * 16, (sy + layout.height) * 16, (cz + layout.depth) * 16);
+        }
+
+        @Nullable Slice at(int x, int y, int z) {
+            x -= cx;
+            y -= sy;
+            z -= cz;
+            if (x < 0 || x >= layout.width || y < 0 || y >= layout.height || z < 0 || z >= layout.depth) return null;
+            return layout.sections[x][y][z];
+        }
+    }
+
+    static @Nullable Placement placement(Level level, long salt, int cellX, int cellZ) {
         int bottom = level.getMinSectionY();
         int top = Math.floorDiv(level.getSeaLevel() - 8, 16); // exclusive
-        if (sy <= bottom || sy >= top) return ROCK;
-        long seed = mix(salt ^ ((long)Math.floorDiv(cx, CELL) * 341873128712L) ^ ((long)Math.floorDiv(cz, CELL) * 132897987541L));
+        long seed = mix(salt ^ ((long)cellX * 341873128712L) ^ ((long)cellZ * 132897987541L));
         Blueprint layout = STRUCTURES.get(pick(seed, STRUCTURES.size()));
         int verticalChoices = top - bottom - layout.height;
         if ((seed & 3) != 0 && verticalChoices > 0) {
             long offsets = mix(seed);
-            int x = Math.floorMod(cx, CELL) - pick(offsets, CELL - layout.width + 1);
-            int z = Math.floorMod(cz, CELL) - pick(offsets >>> 20, CELL - layout.depth + 1);
-            int y = sy - (bottom + 1 + pick(offsets >>> 40, verticalChoices));
-            if (x >= 0 && x < layout.width && y >= 0 && y < layout.height && z >= 0 && z < layout.depth) {
-                Slice section = layout.sections[x][y][z];
-                if (section != null) return section;
-            }
+            return new Placement(layout, cellX * CELL + pick(offsets, CELL - layout.width + 1),
+                bottom + 1 + pick(offsets >>> 40, verticalChoices), cellZ * CELL + pick(offsets >>> 20, CELL - layout.depth + 1));
+        }
+        return null;
+    }
+
+    public static Slice slice(Level level, long salt, int cx, int sy, int cz) {
+        if (sy <= level.getMinSectionY() || !StorageFog.deep(level, sy)) return ROCK;
+        Placement placement = placement(level, salt, Math.floorDiv(cx, CELL), Math.floorDiv(cz, CELL));
+        if (placement != null) {
+            Slice section = placement.at(cx, sy, cz);
+            if (section != null) return section;
         }
         long chest = mix(salt ^ (cx * 73428767L) ^ (cz * 912931L) ^ (sy * 357239L));
         return (chest & 31) == 0 ? CHESTS[pick(chest >>> 5, CHESTS.length)] : ROCK;

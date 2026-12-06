@@ -1,0 +1,45 @@
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -77,6 +77,8 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+     private NaturalSpawner.@Nullable SpawnState lastSpawnState;
+     // Paper start
+     public final ca.spottedleaf.concurrentutil.map.concurrent.longs.ConcurrentChainedLong2ReferenceHashTable<net.minecraft.world.level.chunk.LevelChunk> fullChunks = new ca.spottedleaf.concurrentutil.map.concurrent.longs.ConcurrentChainedLong2ReferenceHashTable<>();
++    public final com.infernalsuite.asp.level.DecoyView.Cache fogGeometry = new com.infernalsuite.asp.level.DecoyView.Cache();
++
+     public int getFullChunksCount() {
+         return this.fullChunks.size();
+     }
+@@ -87,6 +89,12 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+     @Override
+     public final void moonrise$setFullChunk(final int chunkX, final int chunkZ, final LevelChunk chunk) {
+         final long key = ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkKey(chunkX, chunkZ);
++        LevelChunk previous = this.fullChunks.get(key);
++        if (chunk != null && previous != chunk) this.fogGeometry.chunkLoaded();
++        if (previous != null && previous != chunk) {
++            previous.invalidateFogSkyObservers();
++            for (var section : previous.getSections()) section.invalidateFogObservers();
++        }
+         if (chunk == null) {
+             this.fullChunks.remove(key);
+         } else {
+@@ -588,8 +596,10 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+             // Paper end - chunk tick iteration optimisation
+             profiler.popPush("tickSpawningChunks");
+ 
++            var phases = NaturalSpawner.spawnPhases(this.level, spawningCategories);
+             for (LevelChunk chunk : spawningChunks) {
+-                this.tickSpawningChunk(chunk, timeDiff, spawningCategories, spawnCookie);
++                var categories = phases == null ? spawningCategories : phases.get((31 * chunk.getPos().x() + chunk.getPos().z()) & 15);
++                this.tickSpawningChunk(chunk, timeDiff, categories, spawnCookie);
+             }
+         } finally {
+             spawningChunks.clear();
+@@ -715,7 +725,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+         if (!player.isRemoved()) {
+             this.chunkMap.move(player);
+             if (player.isReceivingWaypoints()) {
+-                this.level.getWaypointManager().updatePlayer(player);
++                this.level.getWaypointManager().receiverMoved(player);
+             }
+         }
+     }

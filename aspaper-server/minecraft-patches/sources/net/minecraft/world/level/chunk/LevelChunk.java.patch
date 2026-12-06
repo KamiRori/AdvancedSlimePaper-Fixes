@@ -1,15 +1,75 @@
 --- a/net/minecraft/world/level/chunk/LevelChunk.java
 +++ b/net/minecraft/world/level/chunk/LevelChunk.java
-@@ -379,6 +379,8 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+@@ -87,6 +87,54 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+     };
+     private final Map<BlockPos, LevelChunk.RebindableTickingBlockEntityWrapper> tickersInLevel = Maps.newHashMap();
+     private boolean loaded;
++    private long fogSkyVersion = -1;
++    private int fogHighestBlock = Integer.MIN_VALUE;
++    private java.lang.ref.WeakReference<com.infernalsuite.asp.level.ChestSight.Column> fogSkyObserverSingle;
++    private java.util.ArrayList<java.lang.ref.WeakReference<com.infernalsuite.asp.level.ChestSight.Column>> fogSkyObservers;
++
++    public void watchFogSky(com.infernalsuite.asp.level.ChestSight.Column column) {
++        var ref = column.selfRef;
++        var single = this.fogSkyObserverSingle;
++        if (single == ref) return;
++        if (this.fogSkyObservers == null) {
++            if (single == null || single.get() == null) {
++                this.fogSkyObserverSingle = ref;
++                return;
++            }
++            this.fogSkyObservers = new java.util.ArrayList<>(4);
++            this.fogSkyObservers.add(single);
++        }
++        this.fogSkyObservers.add(ref);
++        this.fogSkyObserverSingle = ref;
++    }
++
++    public void invalidateFogSkyObservers() {
++        var single = this.fogSkyObserverSingle;
++        if (single != null) {
++            var col = single.get();
++            if (col != null) col.invalidateSky();
++            this.fogSkyObserverSingle = null;
++        }
++        if (this.fogSkyObservers != null) {
++            for (int i = 0, size = this.fogSkyObservers.size(); i < size; i++) {
++                var col = this.fogSkyObservers.get(i).get();
++                if (col != null) col.invalidateSky();
++            }
++            this.fogSkyObservers = null;
++        }
++    }
++
++    public int fogSkyTop() {
++        long version = com.infernalsuite.asp.level.ChestSight.skyVersion();
++        if (this.fogSkyVersion != version || this.fogHighestBlock == Integer.MIN_VALUE) {
++            int highest = this.getHighestFilledSectionIndex();
++            this.fogHighestBlock = highest < 0 ? this.getMinY() - 1
++                : this.getSectionYFromSectionIndex(highest) * 16 + this.getSection(highest).fogTop();
++            for (int i = Math.max(0, highest); i < this.getSectionsCount(); i++) this.getSection(i).observeFogSky();
++            this.fogSkyVersion = version;
++        }
++        return this.fogHighestBlock;
++    }
+     public final ServerLevel level; // CraftBukkit - type
+     private @Nullable Supplier<FullChunkStatus> fullStatus;
+     private LevelChunk.@Nullable PostLoadProcessor postLoad;
+@@ -379,6 +427,13 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
          if (oldState == state) {
              return null;
          }
 +        if (com.infernalsuite.asp.level.PlayerOcclusion.ENABLED && this.loaded
 +                && com.infernalsuite.asp.level.PlayerOcclusion.changesOcclusion(oldState, state)) this.invalidatePlayerOcclusion();
++        if (this.loaded && !oldState.isSolidRender() && state.isSolidRender()) this.level.getChunkSource().fogGeometry.blockCoverAdded();
++        if (oldState.isAir() != state.isAir()) {
++            this.fogHighestBlock = Integer.MIN_VALUE;
++            if (!state.isAir()) this.invalidateFogSkyObservers();
++        }
  
          Block newBlock = state.getBlock();
          this.heightmaps.get(Heightmap.Types.MOTION_BLOCKING).update(localX, y, localZ, state);
-@@ -747,7 +749,14 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+@@ -747,7 +802,14 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
          }
      }
  

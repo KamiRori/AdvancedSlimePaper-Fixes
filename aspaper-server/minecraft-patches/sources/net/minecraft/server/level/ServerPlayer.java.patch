@@ -1,21 +1,27 @@
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
-@@ -797,7 +797,10 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -797,7 +797,12 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
          }
      }
  
 +    public volatile net.minecraft.core.@Nullable SectionPos storageFogCenter;
++    public com.infernalsuite.asp.level.ChestSight chestSight = com.infernalsuite.asp.level.StorageFog.ENABLED ? new com.infernalsuite.asp.level.ChestSight() : null;
++    public com.infernalsuite.asp.level.DecoyView decoyView = com.infernalsuite.asp.level.StorageFog.ENABLED ? new com.infernalsuite.asp.level.DecoyView() : null;
 +
      public void doTick() {
 +        if (com.infernalsuite.asp.level.StorageFog.ENABLED) com.infernalsuite.asp.level.StorageFog.move(this);
          try {
              if (this.valid && (!this.isSpectator() || !this.touchingUnloadedChunk())) { // Paper - don't tick dead players that are not in the world currently (pending respawn)
                  super.tick();
-@@ -2713,6 +2716,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -2713,6 +2718,11 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
      }
  
      public void setServerLevel(final ServerLevel level) {
-+        if (this.level() != level) this.storageFogCenter = null;
++        if (this.level() != level) {
++            this.storageFogCenter = null;
++            if (com.infernalsuite.asp.level.StorageFog.ENABLED) this.chestSight = new com.infernalsuite.asp.level.ChestSight();
++            if (com.infernalsuite.asp.level.StorageFog.ENABLED) this.decoyView = new com.infernalsuite.asp.level.DecoyView();
++        }
          this.setLevel(level);
          this.gameMode.setLevel(level);
      }

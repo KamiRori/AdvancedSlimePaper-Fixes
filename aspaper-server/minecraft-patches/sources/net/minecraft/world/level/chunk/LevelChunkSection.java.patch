@@ -1,0 +1,188 @@
+--- a/net/minecraft/world/level/chunk/LevelChunkSection.java
++++ b/net/minecraft/world/level/chunk/LevelChunkSection.java
+@@ -72,6 +72,115 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
+         return this.states.get(sectionX, sectionY, sectionZ);
+     }
+ 
++    // Lazy rows of fully opaque blocks, shared by viewers. Only queried on loaded server chunks.
++    private int[] fogRows;
++    private byte fogSolidState; // 0 = unknown, 1 = all solid, 2 = mixed, 3 = none solid
++    private int fogTop = -2;
++    private boolean fogSkyObserved;
++
++    public void observeFogSky() {
++        this.fogSkyObserved = true;
++    }
++
++    private void invalidateFogSky() {
++        if (this.fogSkyObserved) {
++            this.fogSkyObserved = false;
++            com.infernalsuite.asp.level.ChestSight.skyChanged();
++        }
++    }
++
++    public int fogTop() {
++        if (this.hasOnlyAir()) return -1;
++        if (this.fogTop != -2) return this.fogTop;
++        for (int i = 4095; i >= 0; i--) {
++            if (!this.getBlockState(i & 15, i >> 8, i >> 4 & 15).isAir()) return this.fogTop = i >> 8;
++        }
++        return this.fogTop = -1;
++    }
++    private static final short[] NO_FOG_STORAGE = new short[0];
++    private short[] fogStoragePositions;
++    public LevelChunkSection fogMaskedSection;
++    private java.lang.ref.WeakReference<com.infernalsuite.asp.level.DecoyView.Geometry> fogObserverSingle;
++    private java.util.WeakHashMap<com.infernalsuite.asp.level.DecoyView.Geometry, Boolean> fogObservers;
++
++    public void watchFogGeometry(com.infernalsuite.asp.level.DecoyView.Geometry geometry) {
++        var ref = geometry.selfRef;
++        var single = this.fogObserverSingle;
++        if (single == ref) return;
++        if (this.fogObservers == null) {
++            if (single == null || single.get() == null) {
++                this.fogObserverSingle = ref;
++                return;
++            }
++            this.fogObservers = new java.util.WeakHashMap<>(4);
++            var prev = single.get();
++            if (prev != null) this.fogObservers.put(prev, Boolean.TRUE);
++        }
++        this.fogObservers.put(geometry, Boolean.TRUE);
++        this.fogObserverSingle = ref;
++    }
++
++    public void invalidateFogObservers() {
++        var single = this.fogObserverSingle;
++        if (single != null) {
++            var g = single.get();
++            if (g != null) g.invalidate();
++            this.fogObserverSingle = null;
++        }
++        if (this.fogObservers != null) {
++            for (var geometry : this.fogObservers.keySet()) geometry.invalidate();
++            this.fogObservers = null;
++        }
++    }
++
++    /** Main-thread projection only. Index positions, never player-dependent visibility or block states. */
++    public short[] fogStoragePositions() {
++        if (this.fogStoragePositions != null) return this.fogStoragePositions;
++        if (!this.states.maybeHas(com.infernalsuite.asp.level.StorageFog::mask)) return this.fogStoragePositions = NO_FOG_STORAGE;
++        var matches = new it.unimi.dsi.fastutil.shorts.ShortArrayList();
++        for (short i = 0; i < 4096; ++i) {
++            if (com.infernalsuite.asp.level.StorageFog.mask(this.getBlockState(i & 15, i >> 8, i >> 4 & 15))) matches.add(i);
++        }
++        return this.fogStoragePositions = matches.isEmpty() ? NO_FOG_STORAGE : matches.toShortArray();
++    }
++
++    public boolean fogOpaqueRectangle(int axis, int normal, int u0, int u1, int v0, int v1) {
++        if (this.hasOnlyAir()) return false;
++        byte solid = this.fogSolidState;
++        if (solid == 0) {
++            solid = (this.nonEmptyBlockCount == 4096 && this.fluidCount == 0 && !this.states.maybeHas(s -> !s.isSolidRender())) ? (byte) 1 : (byte) 2;
++            this.fogSolidState = solid;
++        }
++        if (solid == 1) return true;
++        if (this.nonEmptyBlockCount < (u1 - u0 + 1) * (v1 - v0 + 1)) return false;
++        if (this.fogRows == null) this.fogRows = new int[3 * 256];
++        int mask = ((2 << u1) - 1) & (-1 << u0);
++        for (int v = v0; v <= v1; v++) {
++            int index = axis * 256 + normal * 16 + v;
++            int row = this.fogRows[index];
++            if (row == 0) {
++                row = 1 << 16; // computed, including an entirely transparent row
++                for (int u = 0; u < 16; u++) {
++                    BlockState state = switch (axis) {
++                        case 0 -> this.getBlockState(normal, u, v);
++                        case 1 -> this.getBlockState(v, normal, u);
++                        default -> this.getBlockState(u, v, normal);
++                    };
++                    if (state.isSolidRender()) row |= 1 << u;
++                }
++                this.fogRows[index] = row;
++            }
++            if ((row & mask) != mask) return false;
++        }
++        return true;
++    }
++
++    private void invalidateFogRows() {
++        this.fogSolidState = 0;
++        this.fogRows = null;
++        this.invalidateFogObservers();
++    }
++
+     public FluidState getFluidState(final int sectionX, final int sectionY, final int sectionZ) {
+         return this.states.get(sectionX, sectionY, sectionZ).getFluidState(); // Paper - Perf: Optimise LevelChunk#getFluidState; diff on change - we expect this to be effectively just get(x, y, z).getFluidState(). If this changes we need to check other patches that use BlockBehaviour#getFluidState.
+     }
+@@ -135,6 +244,21 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
+             previous = this.states.getAndSetUnchecked(sectionX, sectionY, sectionZ, state);
+         }
+ 
++        if (previous.isSolidRender() != state.isSolidRender()) {
++            this.fogSolidState = 0;
++            if (this.fogRows != null) {
++                this.fogRows[sectionX * 16 + sectionZ] = 0;
++                this.fogRows[256 + sectionY * 16 + sectionX] = 0;
++                this.fogRows[512 + sectionZ * 16 + sectionY] = 0;
++            }
++            if (previous.isSolidRender()) this.invalidateFogObservers();
++        }
++        if (previous != state) this.fogMaskedSection = null;
++        if (previous.isAir() != state.isAir()) {
++            this.fogTop = -2;
++        }
++        if (this.fogStoragePositions != null && previous != state
++                && com.infernalsuite.asp.level.StorageFog.mask(previous) != com.infernalsuite.asp.level.StorageFog.mask(state)) this.fogStoragePositions = null;
+         if (!previous.isAir()) {
+             this.nonEmptyBlockCount--;
+             if (previous.isRandomlyTicking()) {
+@@ -191,6 +315,11 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
+     }
+ 
+     public void recalcBlockCounts() {
++        this.invalidateFogSky();
++        this.fogTop = -2;
++        this.fogMaskedSection = null;
++        this.fogStoragePositions = null;
++        this.invalidateFogRows();
+         // Paper start - block counting
+         // reset, then recalculate
+         this.nonEmptyBlockCount = (short)0;
+@@ -267,6 +396,11 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
+     }
+ 
+     public void read(final FriendlyByteBuf buffer) {
++        this.invalidateFogSky();
++        this.fogTop = -2;
++        this.fogMaskedSection = null;
++        this.fogStoragePositions = null;
++        this.invalidateFogRows();
+         this.nonEmptyBlockCount = buffer.readShort();
+         this.fluidCount = buffer.readShort();
+         this.states.read(buffer);
+@@ -281,6 +415,7 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
+     }
+ 
+     public void readBiomes(final FriendlyByteBuf buffer) {
++        this.fogMaskedSection = null;
+         PalettedContainer<Holder<Biome>> biomes = this.biomes.recreate();
+         biomes.read(buffer);
+         this.biomes = biomes;
+@@ -313,6 +448,7 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
+ 
+     // CraftBukkit start
+     public void setNoiseBiome(int quartX, int quartY, int quartZ, Holder<Biome> biome) {
++        this.fogMaskedSection = null;
+         this.biomes.set(quartX, quartY, quartZ, biome);
+     }
+     // CraftBukkit end
+@@ -331,6 +467,7 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
+             }
+         }
+ 
++        this.fogMaskedSection = null;
+         this.biomes = newBiomes;
+     }
+ 

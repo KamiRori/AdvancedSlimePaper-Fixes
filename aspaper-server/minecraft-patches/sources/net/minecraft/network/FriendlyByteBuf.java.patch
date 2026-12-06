@@ -1,0 +1,18 @@
+--- a/net/minecraft/network/FriendlyByteBuf.java
++++ b/net/minecraft/network/FriendlyByteBuf.java
+@@ -362,6 +362,15 @@ public class FriendlyByteBuf extends ByteBuf {
+     }
+ 
+     public static void writeFixedSizeLongArray(final ByteBuf output, final long[] longs) {
++        if (longs.length >= 16 && output.hasArray()) {
++            int length = Math.multiplyExact(longs.length, Long.BYTES);
++            output.ensureWritable(length);
++            int index = output.writerIndex();
++            java.nio.ByteBuffer.wrap(output.array(), output.arrayOffset() + index, length)
++                .order(output.order()).asLongBuffer().put(longs);
++            output.writerIndex(index + length);
++            return;
++        }
+         for (long l : longs) {
+             output.writeLong(l);
+         }

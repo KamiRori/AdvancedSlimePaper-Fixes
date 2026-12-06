@@ -1,0 +1,27 @@
+--- a/net/minecraft/world/entity/ai/targeting/TargetingConditions.java
++++ b/net/minecraft/world/entity/ai/targeting/TargetingConditions.java
+@@ -56,6 +56,10 @@ public class TargetingConditions {
+         return this;
+     }
+ 
++    public double bomisuMaxRange() {
++        return this.range > 0.0 ? Math.max(this.range, MIN_VISIBILITY_DISTANCE_FOR_INVISIBLE_TARGET) : -1.0;
++    }
++
+     public boolean test(final ServerLevel level, final @Nullable LivingEntity targeter, final LivingEntity target) {
+         if (targeter == target) {
+             return false;
+@@ -65,6 +69,13 @@ public class TargetingConditions {
+             return false;
+         }
+ 
++        if (targeter != null && this.range > 0.0) {
++            double maxDistance = Math.max(this.range, MIN_VISIBILITY_DISTANCE_FOR_INVISIBLE_TARGET);
++            if (targeter.distanceToSqr(target.getX(), target.getY(), target.getZ()) > maxDistance * maxDistance) {
++                return false;
++            }
++        }
++
+         if (this.selector != null && !this.selector.test(target, level)) {
+             return false;
+         }

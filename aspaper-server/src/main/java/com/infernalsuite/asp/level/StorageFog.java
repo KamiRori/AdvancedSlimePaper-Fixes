@@ -1,6 +1,8 @@
 package com.infernalsuite.asp.level;
 
 import it.unimi.dsi.fastutil.shorts.Short2ObjectOpenHashMap;
+import java.util.BitSet;
+import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
@@ -63,22 +65,56 @@ public final class StorageFog {
         return SALT ^ id.getMostSignificantBits() ^ id.getLeastSignificantBits() ^ player.level().getSeed();
     }
 
-    public static LevelChunkSection project(LevelChunk chunk, int index, SectionPos center, long salt) {
+    public static LevelChunkSection project(LevelChunk chunk, int index, SectionPos center, long salt, Map<Long, BitSet> sight, DecoyView.Column view) {
         LevelChunkSection real = chunk.getSection(index);
         int sy = chunk.getMinSectionY() + index;
         int x = chunk.getPos().x(), z = chunk.getPos().z();
         if (near(center, x, sy, z)) return real;
         Level level = chunk.getLevel();
-        if (deep(level, sy)) {
-            return DecoyTerrain.slice(level, salt, x, sy, z).section(level, sy);
+        BitSet visible = sight.get(SectionPos.asLong(x, sy, z));
+        if (view.synthetic(sy)) {
+            var slice = view.decorated(sy) ? DecoyTerrain.slice(level, salt, x, sy, z) : DecoyTerrain.ROCK;
+            var decoy = slice.section(level, sy);
+            if (visible == null) return decoy;
+            var states = decoy.getStates().copy();
+            for (int i = visible.nextSetBit(0); i >= 0; i = visible.nextSetBit(i + 1)) {
+                int lx = i & 15, ly = i >> 8, lz = (i >> 4) & 15;
+                var state = real.getBlockState(lx, ly, lz);
+                if (ChestSight.exposable(state)) states.getAndSetUnchecked(lx, ly, lz, state);
+            }
+            return new LevelChunkSection(states, decoy.getBiomes().copy());
+        }
+        boolean cacheable = level.getServer().isSameThread();
+        if (cacheable) {
+            var positions = real.fogStoragePositions();
+            if (positions.length == 0) return real;
+            if (real.fogMaskedSection == null) real.fogMaskedSection = maskSection(chunk, real, sy, null);
+            if (visible == null) return real.fogMaskedSection;
+            var masked = real.fogMaskedSection;
+            net.minecraft.world.level.chunk.PalettedContainer<BlockState> shown = null;
+            for (int i : positions) {
+                int lx = i & 15, ly = i >> 8, lz = i >> 4 & 15;
+                var state = real.getBlockState(lx, ly, lz);
+                if (visible.get(i) && ChestSight.chest(state)) {
+                    if (shown == null) shown = masked.getStates().copy();
+                    shown.getAndSetUnchecked(lx, ly, lz, state);
+                }
+            }
+            return shown == null ? masked : new LevelChunkSection(shown, real.getBiomes().copy());
         }
         if (!real.getStates().maybeHas(StorageFog::mask)) return real;
+        return maskSection(chunk, real, sy, visible);
+    }
+
+    private static LevelChunkSection maskSection(LevelChunk chunk, LevelChunkSection real, int sy, BitSet visible) {
+        var level = chunk.getLevel();
         var states = level.palettedContainerFactory().createForBlockStates(level, chunk.getPos(), sy);
         BlockState fill = filler(level, sy);
         for (int i = 0; i < 4096; ++i) {
             int lx = i & 15, ly = i >> 8, lz = i >> 4 & 15;
             BlockState state = real.getBlockState(lx, ly, lz);
-            states.getAndSetUnchecked(lx, ly, lz, mask(state) ? fill : state);
+            boolean showChest = visible != null && visible.get(i) && ChestSight.chest(state);
+            states.getAndSetUnchecked(lx, ly, lz, !showChest && mask(state) ? fill : state);
         }
         return new LevelChunkSection(states, real.getBiomes().copy());
     }
@@ -96,9 +132,16 @@ public final class StorageFog {
     public static void move(ServerPlayer player) {
         SectionPos old = player.storageFogCenter;
         var pos = player.blockPosition();
-        if (old != null && old.x() == pos.getX() >> 4 && old.y() == pos.getY() >> 4 && old.z() == pos.getZ() >> 4) return;
+        if (old != null && old.x() == pos.getX() >> 4 && old.y() == pos.getY() >> 4 && old.z() == pos.getZ() >> 4) {
+            player.decoyView.tick(player);
+            player.chestSight.tick(player);
+            return;
+        }
         SectionPos next = SectionPos.of(pos);
         player.storageFogCenter = next;
+        player.decoyView.tick(player);
+        player.chestSight.invalidate();
+        player.chestSight.tick(player);
         var loader = player.moonrise$getChunkLoader();
         if (old == null || loader == null) return;
         for (SectionPos anchor : new SectionPos[]{old, next}) {
@@ -115,10 +158,11 @@ public final class StorageFog {
 
     private static boolean changedView(LevelChunk chunk, SectionPos old, SectionPos next) {
         int x = chunk.getPos().x(), z = chunk.getPos().z();
-        for (int i = 0; i < chunk.getSectionsCount(); i++) {
-            int y = chunk.getMinSectionY() + i;
-            if (near(old,x,y,z) != near(next,x,y,z) && (deep(chunk.getLevel(),y)
-                    || chunk.getSection(i).getStates().maybeHas(StorageFog::mask))) return true;
+        int minY = Math.max(chunk.getMinSectionY(), Math.min(old.y(), next.y()) - 1);
+        int maxY = Math.min(chunk.getMaxSectionY(), Math.max(old.y(), next.y()) + 1);
+        for (int y = minY; y <= maxY; y++) {
+            if (near(old, x, y, z) != near(next, x, y, z) && (deep(chunk.getLevel(), y)
+                    || chunk.getSection(chunk.getSectionIndexFromSectionY(y)).fogStoragePositions().length > 0)) return true;
         }
         return false;
     }
@@ -128,6 +172,13 @@ public final class StorageFog {
     }
 
     public static Packet<?> filter(ServerPlayer player, Packet<?> packet) {
+        var sight = player.chestSight;
+        if (sight == null) return packet;
+        boolean main = player.level().getServer().isSameThread();
+        if (packet instanceof ClientboundForgetLevelChunkPacket p && main) {
+            sight.forget(p.pos().pack());
+            player.decoyView.forget(p.pos().pack());
+        }
         if (packet instanceof ClientboundBundlePacket bundle) {
             java.util.List<Packet<? super ClientGamePacketListener>> kept = null;
             int index = 0;
@@ -149,24 +200,49 @@ public final class StorageFog {
         if (packet instanceof ClientboundLightUpdatePacket p && player.level().dimension() == Level.OVERWORLD) {
             return new ClientboundLightUpdatePacket(p, player);
         }
-        if (packet instanceof ClientboundBlockEntityDataPacket p && hidden(player, p.getPos())
-                && (deep(player.level(), p.getPos().getY() >> 4) || p.getType().validBlocks.stream().anyMatch(STORAGE::contains))) return null;
+        if (packet instanceof ClientboundBlockEntityDataPacket p && hidden(player, p.getPos())) {
+            boolean storage = p.getType().validBlocks.stream().anyMatch(STORAGE::contains);
+            boolean visible = ChestSight.contains(sight.snapshot(), p.getPos())
+                    && (!storage || p.getType().validBlocks.stream().anyMatch(b -> ChestSight.chest(b.defaultBlockState())));
+            if (!visible && (storage || synthetic(player, p.getPos()))) return null;
+        }
         if (packet instanceof ClientboundBlockEventPacket p && hidden(player, p.getPos())
-                && (deep(player.level(), p.getPos().getY() >> 4) || mask(p.getBlock().defaultBlockState()))) return null;
-        if (packet instanceof ClientboundBlockUpdatePacket p && hidden(player, p.getPos())) {
+                && !ChestSight.allows(sight.snapshot(), p.getPos(), p.getBlock().defaultBlockState())
+                && (synthetic(player, p.getPos()) || mask(p.getBlock().defaultBlockState()))) return null;
+        if (packet instanceof ClientboundBlockUpdatePacket p) {
+            if (main) {
+                sight.invalidate();
+                if (ChestSight.chest(p.getBlockState())) sight.track(net.minecraft.world.level.ChunkPos.containing(p.getPos()).pack());
+            }
+            if (!hidden(player, p.getPos()) || ChestSight.allows(sight.snapshot(), p.getPos(), p.getBlockState())) return packet;
             int sy = p.getPos().getY() >> 4;
-            if (deep(player.level(), sy)) return null;
+            if (synthetic(player, p.getPos())) return null;
             if (mask(p.getBlockState())) return new ClientboundBlockUpdatePacket(p.getPos(), filler(player.level(), sy));
         }
         if (packet instanceof ClientboundSectionBlocksUpdatePacket p) {
             SectionPos s = p.fogSection();
+            if (main) {
+                sight.invalidate();
+                p.runUpdates((pos, state) -> {
+                    if (ChestSight.chest(state)) sight.track(s.chunk().pack());
+                });
+            }
             if (!near(center(player), s.x(), s.y(), s.z())) {
-                if (deep(player.level(), s.y())) return null;
+                boolean buried = player.decoyView.sent(s.x(), s.z()).synthetic(s.y());
+                var visible = sight.snapshot();
+                if (buried && !visible.containsKey(s.asLong())) return null;
                 var states = new Short2ObjectOpenHashMap<BlockState>();
-                p.runUpdates((pos, state) -> states.put(SectionPos.sectionRelativePos(pos), mask(state) ? filler(player.level(), s.y()) : state));
-                return new ClientboundSectionBlocksUpdatePacket(s, states);
+                p.runUpdates((pos, state) -> {
+                    if (ChestSight.allows(visible, pos, state)) states.put(SectionPos.sectionRelativePos(pos), state);
+                    else if (!buried) states.put(SectionPos.sectionRelativePos(pos), mask(state) ? filler(player.level(), s.y()) : state);
+                });
+                return states.isEmpty() ? null : new ClientboundSectionBlocksUpdatePacket(s, states);
             }
         }
         return packet;
+    }
+
+    private static boolean synthetic(ServerPlayer player, BlockPos pos) {
+        return player.decoyView.sent(pos.getX() >> 4, pos.getZ() >> 4).synthetic(pos.getY() >> 4);
     }
 }

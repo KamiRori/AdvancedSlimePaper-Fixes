@@ -1,0 +1,31 @@
+--- a/net/minecraft/server/level/ServerEntityGetter.java
++++ b/net/minecraft/server/level/ServerEntityGetter.java
+@@ -16,6 +16,28 @@ public interface ServerEntityGetter extends EntityGetter {
+     ServerLevel getLevel();
+ 
+     default @Nullable Player getNearestPlayer(final TargetingConditions targetConditions, final LivingEntity source) {
++        double maxRange = targetConditions.bomisuMaxRange();
++        if (maxRange > 0.0 && maxRange <= ca.spottedleaf.moonrise.common.misc.NearbyPlayers.GENERAL_SMALL_AREA_VIEW_DISTANCE_BLOCKS
++                && this instanceof ServerLevel level && level.players().size() > 32 && level.getServer().isSameThread()) {
++            var nearby = level.moonrise$getNearbyPlayers().getPlayersByBlock(source.getBlockX(), source.getBlockZ(),
++                ca.spottedleaf.moonrise.common.misc.NearbyPlayers.NearbyMapType.GENERAL_SMALL);
++            if (nearby == null || nearby.size() == 0) return null;
++            double best = -1.0;
++            Player result = null;
++            var players = nearby.getRawDataUnchecked();
++            double x = source.getX(), y = source.getY(), z = source.getZ();
++            for (int i = 0, size = nearby.size(); i < size; i++) {
++                Player player = players[i];
++                if (targetConditions.test(level, source, player)) {
++                    double dist = player.distanceToSqr(x, y, z);
++                    if (best == -1.0 || dist < best) {
++                        best = dist;
++                        result = player;
++                    }
++                }
++            }
++            return result;
++        }
+         return this.getNearestEntity(this.players(), targetConditions, source, source.getX(), source.getY(), source.getZ());
+     }
+ 

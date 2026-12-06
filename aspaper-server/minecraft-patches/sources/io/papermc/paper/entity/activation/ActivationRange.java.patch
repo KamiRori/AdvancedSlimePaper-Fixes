@@ -1,0 +1,20 @@
+--- a/io/papermc/paper/entity/activation/ActivationRange.java
++++ b/io/papermc/paper/entity/activation/ActivationRange.java
+@@ -42,6 +42,8 @@ import java.util.List;
+ import java.util.Set;
+ 
+ public final class ActivationRange {
++    // Optional vertical reach for range-based AI; the default keeps the full world height.
++    private static final int VERTICAL_RANGE = Math.max(1, Integer.getInteger("bomisu.activationHeight", Integer.MAX_VALUE));
+ 
+     private ActivationRange() {
+     }
+@@ -148,7 +150,7 @@ public final class ActivationRange {
+                 continue;
+             }
+ 
+-            final int worldHeight = world.getHeight();
++            final int worldHeight = Math.min(world.getHeight(), VERTICAL_RANGE);
+             ActivationRange.maxBB = player.getBoundingBox().inflate(maxRange, worldHeight, maxRange);
+             ActivationType.MISC.boundingBox = player.getBoundingBox().inflate(miscActivationRange, worldHeight, miscActivationRange);
+             ActivationType.RAIDER.boundingBox = player.getBoundingBox().inflate(raiderActivationRange, worldHeight, raiderActivationRange);
