@@ -172,7 +172,7 @@ public final class ChestSight {
     }
 
     public void prepare(ServerPlayer viewer, LevelChunk chunk) {
-        if (!viewer.level().getServer().isSameThread()) return;
+        if (!viewer.level().getServer().isSameThread() || !BomisuMsptGovernor.isRaytraceAllowed()) return;
         long key = chunk.getPos().pack();
         if (!columns.containsKey(key)) {
             boolean hasRaytraced = false;
@@ -199,6 +199,7 @@ public final class ChestSight {
 
     /** Safe to execute in a world-frozen parallel barrier; each viewer owns its own ChestSight instance. */
     void computeTick(ServerPlayer viewer) {
+        if (!BomisuMsptGovernor.isRaytraceAllowed()) return;
         var loader = viewer.moonrise$getChunkLoader();
         if (loader == null) return;
         int currentTick = viewer.tickCount;

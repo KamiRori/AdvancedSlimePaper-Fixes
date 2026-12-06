@@ -228,7 +228,9 @@ public final class PlayerOcclusion {
     }
 
     private boolean hasBudget() {
-        return checks < MAX_PAIRS && spent < BUDGET_NANOS;
+        double scale = BomisuMsptGovernor.occlusionBudgetScale();
+        if (scale <= 0.0) return false;
+        return checks < Math.max(1, (int) (MAX_PAIRS * scale)) && spent < (long) (BUDGET_NANOS * scale);
     }
 
     private void checkGeometry(ServerLevel level, Pair pair) {
@@ -309,9 +311,18 @@ public final class PlayerOcclusion {
         spent = 0;
         long start = System.nanoTime();
         if (METRICS) peakBacklog = Math.max(peakBacklog, pending.size());
+        double budgetScale = BomisuMsptGovernor.occlusionBudgetScale();
+        if (budgetScale <= 0.0) {
+            if (tick % 20 == 0) pairs.values().removeIf(pair -> tick - pair.lastCandidate > 1);
+            if (METRICS) tickWorkNanos += System.nanoTime() - start;
+            return;
+        }
+        int maxParallelPairs = Math.max(4, (int) (MAX_PAIRS * 4 * budgetScale));
+        int maxSerialPairs = Math.max(1, (int) (MAX_PAIRS * budgetScale));
+        long scaledBudgetNanos = (long) (BUDGET_NANOS * budgetScale);
         if (com.infernalsuite.asp.async.BomisuThreading.PARALLEL_ANTI_ESP && pending.size() >= 4) {
             parallelBatch.clear();
-            int limit = Math.min(MAX_PAIRS * 4, pending.size());
+            int limit = Math.min(maxParallelPairs, pending.size());
             for (int i = 0; i < limit; ++i) {
                 Pair pair = pending.removeFirst();
                 pair.queued = false;
@@ -335,7 +346,7 @@ public final class PlayerOcclusion {
                 parallelBatch.clear();
             }
         } else {
-            int count = Math.min(MAX_PAIRS, pending.size());
+            int count = Math.min(maxSerialPairs, pending.size());
             for (int i = 0; i < count; ++i) {
                 Pair pair = pending.removeFirst();
                 pair.queued = false;
@@ -343,7 +354,7 @@ public final class PlayerOcclusion {
                         && !pair.viewer.isRemoved() && !pair.target.isRemoved()) {
                     check(level, pair);
                 }
-                if (System.nanoTime() - start >= BUDGET_NANOS) break;
+                if (System.nanoTime() - start >= scaledBudgetNanos) break;
             }
         }
         // The tracker stops visiting disconnected players and out-of-range/vanished pairs.

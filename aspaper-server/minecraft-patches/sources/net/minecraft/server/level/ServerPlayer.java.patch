@@ -1,6 +1,15 @@
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
-@@ -797,7 +797,12 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -422,6 +422,8 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     public final int[] mobCounts = new int[MOBCATEGORY_TOTAL_ENUMS];
+     // Paper end - Optional per player mob spawns
+     public final int[] mobBackoffCounts = new int[MOBCATEGORY_TOTAL_ENUMS]; // Paper - per player mob count backoff
++    public int bomisuExplosionPacketsTick; // Bomisu - TNT visual packet cap per tick
++    public int bomisuExplosionPacketsCount; // Bomisu - TNT visual packet cap per tick
+     // CraftBukkit start
+     public @Nullable String lastKnownName; // Better rename detection
+     public String displayName;
+@@ -797,7 +799,12 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
          }
      }
  
@@ -13,7 +22,7 @@
          try {
              if (this.valid && (!this.isSpectator() || !this.touchingUnloadedChunk())) { // Paper - don't tick dead players that are not in the world currently (pending respawn)
                  super.tick();
-@@ -1477,6 +1482,17 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -1477,6 +1484,17 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
          if (this.isRemoved()) {
              return null;
          }
@@ -31,7 +40,7 @@
  
          if (transition.missingRespawnBlock()) {
              this.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.NO_RESPAWN_BLOCK_AVAILABLE, 0.0F));
-@@ -2713,6 +2729,11 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -2713,6 +2731,11 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
      }
  
      public void setServerLevel(final ServerLevel level) {

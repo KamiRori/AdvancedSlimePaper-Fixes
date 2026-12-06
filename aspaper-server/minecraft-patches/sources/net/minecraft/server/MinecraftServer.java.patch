@@ -8,7 +8,15 @@
          this.onServerExit();
          // Paper end - Improved watchdog support - move final shutdown items here
      }
-@@ -1811,26 +1812,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+@@ -1166,6 +1167,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         this.taskExecutionTime = 0L;
+ 
+         this.addTickTime(time);
++        com.infernalsuite.asp.level.BomisuMsptGovernor.recordTick((now - currStart) / 1_000_000.0);
+     }
+ 
+     private void runAllTasksAtTickStart() {
+@@ -1811,26 +1813,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
          this.updateEffectiveRespawnData();
  
          this.isIteratingOverLevels = true; // Paper - Throw exception on world create while being ticked

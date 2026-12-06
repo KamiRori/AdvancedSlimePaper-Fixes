@@ -1,0 +1,72 @@
+--- a/net/minecraft/world/entity/item/PrimedTnt.java
++++ b/net/minecraft/world/entity/item/PrimedTnt.java
+@@ -63,6 +63,11 @@ public class PrimedTnt extends Entity implements TraceableEntity {
+     private boolean usedPortal;
+     public float explosionPower = 4.0F;
+     public boolean isIncendiary = false; // CraftBukkit
++    public int bomisuMergeCount = 1; // Bomisu - TNT merge stack count
++
++    public boolean bomisuUsedPortal() {
++        return this.usedPortal;
++    }
+ 
+     public PrimedTnt(final EntityType<? extends PrimedTnt> type, final Level level) {
+         super(type, level);
+@@ -125,12 +130,20 @@ public class PrimedTnt extends Entity implements TraceableEntity {
+         if (fuse <= 0) {
+             // CraftBukkit start - Need to reverse the order of the explosion and the entity death so we have a location for the event
+             //this.discard();
+-            if (!this.level().isClientSide()) {
++            if (this.level() instanceof ServerLevel serverLevel) {
++                if (!com.infernalsuite.asp.level.BomisuTntOptimizer.tryAcquireExplosionSlot(serverLevel)) {
++                    this.setFuse(1);
++                    return;
++                }
+                 this.explode();
+             }
+             this.discard(EntityRemoveEvent.Cause.EXPLODE); // CraftBukkit - add Bukkit remove cause
+             // CraftBukkit end
+         } else {
++            if (this.level() instanceof ServerLevel serverLevel) {
++                com.infernalsuite.asp.level.BomisuTntOptimizer.tryMergeTnt(serverLevel, this);
++                if (this.isRemoved()) return;
++            }
+             this.updateFluidInteraction();
+             if (this.level().isClientSide()) {
+                 this.level().addParticle(ParticleTypes.SMOKE, this.getX(), this.getY() + 0.5, this.getZ(), 0.0, 0.0, 0.0);
+@@ -152,18 +165,23 @@ public class PrimedTnt extends Entity implements TraceableEntity {
+                 return;
+             }
+             // CraftBukkit end
+-            this.level()
+-                .explode(
+-                    this,
+-                    Explosion.getDefaultDamageSource(this.level(), this),
+-                    this.usedPortal ? USED_PORTAL_DAMAGE_CALCULATOR : null,
+-                    this.getX(),
+-                    this.getY(0.0625),
+-                    this.getZ(),
+-                    event.getRadius(), // CraftBukkit
+-                    event.getFire(), // CraftBukkit
+-                    Level.ExplosionInteraction.TNT
+-                );
++            final int merged = Math.max(1, this.bomisuMergeCount);
++            level.explode0(
++                this,
++                Explosion.getDefaultDamageSource(this.level(), this),
++                this.usedPortal ? USED_PORTAL_DAMAGE_CALCULATOR : null,
++                this.getX(),
++                this.getY(0.0625),
++                this.getZ(),
++                event.getRadius(), // CraftBukkit
++                event.getFire(), // CraftBukkit
++                Level.ExplosionInteraction.TNT,
++                net.minecraft.core.particles.ParticleTypes.EXPLOSION,
++                net.minecraft.core.particles.ParticleTypes.EXPLOSION_EMITTER,
++                Level.DEFAULT_EXPLOSION_BLOCK_PARTICLES,
++                net.minecraft.sounds.SoundEvents.GENERIC_EXPLODE,
++                explosion -> explosion.bomisuMergeCount = merged
++            );
+         }
+     }
+ 

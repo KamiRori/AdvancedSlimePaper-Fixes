@@ -1,15 +1,26 @@
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
-@@ -235,6 +235,8 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+@@ -235,6 +235,10 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
      private @Nullable ServerClockManager clockManager;
      public boolean hasPhysicsEvent = true; // Paper - BlockPhysicsEvent
      public boolean hasEntityMoveEvent; // Paper - Add EntityMoveEvent
 +    public boolean skipHopperEvents; // Bomisu - per-world hopper event flag for parallel worlds
++    public int bomisuTntExplosionsThisTick; // Bomisu - per-tick TNT detonation budget
++    public int bomisuTntChainPrimesThisTick; // Bomisu - per-tick chain-reaction TNT prime budget
 +    public final java.util.ArrayList<net.minecraft.world.entity.LivingEntity> parallelSensorEntities = new java.util.ArrayList<>();
      private static final org.bukkit.craftbukkit.persistence.CraftPersistentDataTypeRegistry DATA_TYPE_REGISTRY = new org.bukkit.craftbukkit.persistence.CraftPersistentDataTypeRegistry();
      public final org.bukkit.craftbukkit.persistence.CraftPersistentDataContainer persistentDataContainer = new org.bukkit.craftbukkit.persistence.CraftPersistentDataContainer(DATA_TYPE_REGISTRY);
      private final alternate.current.wire.WireHandler wireHandler = new alternate.current.wire.WireHandler(this); // Paper - optimize redstone (Alternate Current)
-@@ -901,6 +903,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+@@ -841,6 +845,8 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     }
+ 
+     public void tick(final BooleanSupplier haveTime) {
++        this.bomisuTntExplosionsThisTick = 0;
++        this.bomisuTntChainPrimesThisTick = 0;
+         ProfilerFiller profiler = Profiler.get();
+         this.handlingTick = true;
+         this.environmentAttributes().invalidateTickCache();
+@@ -901,6 +907,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
          }
  
          profiler.popPush("chunkSource");
@@ -17,7 +28,7 @@
          this.getChunkSource().tick(haveTime, true);
          profiler.popPush("blockEvents");
          if (runs) {
-@@ -927,6 +930,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+@@ -927,6 +934,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
              }
  
              io.papermc.paper.entity.activation.ActivationRange.activateEntities(this); // Paper - EAR
@@ -25,3 +36,42 @@
              this.entityTickList
                  .forEach(
                      entity -> {
+@@ -2067,12 +2075,34 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         // CraftBukkit end
+         ParticleOptions explosionParticle = explosion.isSmall() ? smallExplosionParticles : largeExplosionParticles;
+ 
+-        for (ServerPlayer player : this.players) {
+-            if (player.distanceToSqr(center) < 4096.0) {
+-                Optional<Vec3> playerKnockback = Optional.ofNullable(explosion.getHitPlayers().get(player));
+-                player.connection.send(new ClientboundExplodePacket(center, r, blockCount, playerKnockback, explosionParticle, explosionSound, blockParticles));
++        // Bomisu start - use NearbyPlayers (GENERAL_SMALL = 160 blocks > 64 blocks) and cap non-knockback visual packet floods
++        final int maxVisualPackets = com.infernalsuite.asp.level.BomisuAntiEspConfig.tntEnabled()
++            ? com.infernalsuite.asp.level.BomisuAntiEspConfig.tntMaxPacketsPerPlayerPerTick()
++            : 0;
++        final int currServerTick = net.minecraft.server.MinecraftServer.currentTick;
++        final ca.spottedleaf.moonrise.common.list.ReferenceList<ServerPlayer> nearby =
++            this.moonrise$getNearbyPlayers().getPlayersByBlock(Mth.floor(x), Mth.floor(z), ca.spottedleaf.moonrise.common.misc.NearbyPlayers.NearbyMapType.GENERAL_SMALL);
++        if (nearby != null) {
++            final ServerPlayer[] raw = nearby.getRawDataUnchecked();
++            for (int i = 0, len = nearby.size(); i < len; i++) {
++                final ServerPlayer player = raw[i];
++                if (player.distanceToSqr(center) < 4096.0) {
++                    Optional<Vec3> playerKnockback = Optional.ofNullable(explosion.getHitPlayers().get(player));
++                    if (maxVisualPackets > 0 && playerKnockback.isEmpty()) {
++                        if (player.bomisuExplosionPacketsTick != currServerTick) {
++                            player.bomisuExplosionPacketsTick = currServerTick;
++                            player.bomisuExplosionPacketsCount = 0;
++                        }
++                        if (player.bomisuExplosionPacketsCount >= maxVisualPackets) {
++                            continue;
++                        }
++                        player.bomisuExplosionPacketsCount++;
++                    }
++                    player.connection.send(new ClientboundExplodePacket(center, r, blockCount, playerKnockback, explosionParticle, explosionSound, blockParticles));
++                }
+             }
+         }
++        // Bomisu end
+ 
+         return explosion; // CraftBukkit
+     }

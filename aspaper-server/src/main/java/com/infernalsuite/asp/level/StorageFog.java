@@ -73,12 +73,13 @@ public final class StorageFog {
 
     public static LevelChunkSection project(LevelChunk chunk, int index, SectionPos center, long salt, Map<Long, BitSet> sight, DecoyView.Column view) {
         LevelChunkSection real = chunk.getSection(index);
+        if (!BomisuMsptGovernor.isMaskingAllowed()) return real;
         int sy = chunk.getMinSectionY() + index;
         int x = chunk.getPos().x(), z = chunk.getPos().z();
         if (near(center, x, sy, z)) return real;
         Level level = chunk.getLevel();
-        BitSet visible = sight.get(SectionPos.asLong(x, sy, z));
-        if (view.synthetic(sy)) {
+        BitSet visible = BomisuMsptGovernor.isRaytraceAllowed() ? sight.get(SectionPos.asLong(x, sy, z)) : null;
+        if (view.synthetic(sy) && BomisuMsptGovernor.isDecoysAllowed()) {
             var slice = view.decorated(sy) ? DecoyTerrain.slice(level, salt, x, sy, z) : DecoyTerrain.ROCK;
             var decoy = slice.section(level, sy);
             if (visible == null) return decoy;
@@ -138,6 +139,10 @@ public final class StorageFog {
 
     public static void tickLevel(net.minecraft.server.level.ServerLevel level) {
         if (!ENABLED || !com.infernalsuite.asp.async.BomisuThreading.PARALLEL_ANTI_ESP) return;
+        if (!BomisuMsptGovernor.isMaskingAllowed()) return;
+        boolean decoysAllowed = BomisuMsptGovernor.isDecoysAllowed();
+        boolean raytraceAllowed = BomisuMsptGovernor.isRaytraceAllowed();
+        if (!decoysAllowed && !raytraceAllowed) return;
         var players = level.players();
         int count = players.size();
         if (count == 0) return;
@@ -146,21 +151,21 @@ public final class StorageFog {
             ServerPlayer p = snapshot[i];
             if (p.isRemoved() || p.connection == null) continue;
             if (p.storageFogCenter == null) p.storageFogCenter = SectionPos.of(p.blockPosition());
-            if (p.decoyView != null) p.decoyView.prepareTick(p);
+            if (decoysAllowed && p.decoyView != null) p.decoyView.prepareTick(p);
         }
         com.infernalsuite.asp.async.BomisuThreading.runParallel(snapshot.length, 4, (from, to) -> {
             for (int i = from; i < to; i++) {
                 ServerPlayer p = snapshot[i];
                 if (p.isRemoved() || p.connection == null) continue;
-                if (p.decoyView != null) p.decoyView.computeTick(p);
-                if (p.chestSight != null) p.chestSight.computeTick(p);
+                if (decoysAllowed && p.decoyView != null) p.decoyView.computeTick(p);
+                if (raytraceAllowed && p.chestSight != null) p.chestSight.computeTick(p);
             }
         });
         for (int i = 0; i < snapshot.length; i++) {
             ServerPlayer p = snapshot[i];
             if (p.isRemoved() || p.connection == null) continue;
-            if (p.decoyView != null) p.decoyView.finishTick(p);
-            if (p.chestSight != null) p.chestSight.flushRefresh(p);
+            if (decoysAllowed && p.decoyView != null) p.decoyView.finishTick(p);
+            if (raytraceAllowed && p.chestSight != null) p.chestSight.flushRefresh(p);
         }
     }
 
@@ -219,6 +224,7 @@ public final class StorageFog {
             sight.forget(p.pos().pack());
             player.decoyView.forget(p.pos().pack());
         }
+        if (!BomisuMsptGovernor.isMaskingAllowed()) return packet;
         if (packet instanceof ClientboundBundlePacket bundle) {
             java.util.List<Packet<? super ClientGamePacketListener>> kept = null;
             int index = 0;
@@ -237,7 +243,7 @@ public final class StorageFog {
             }
             return kept == null ? bundle : kept.isEmpty() ? null : new ClientboundBundlePacket(kept);
         }
-        if (packet instanceof ClientboundLightUpdatePacket p && isOverworldLike(player.level())) {
+        if (packet instanceof ClientboundLightUpdatePacket p && isOverworldLike(player.level()) && BomisuMsptGovernor.isDecoysAllowed()) {
             return new ClientboundLightUpdatePacket(p, player);
         }
         if (packet instanceof ClientboundBlockEntityDataPacket p && hidden(player, p.getPos())) {

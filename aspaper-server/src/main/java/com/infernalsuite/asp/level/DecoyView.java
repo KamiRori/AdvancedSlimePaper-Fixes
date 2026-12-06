@@ -97,7 +97,7 @@ public final class DecoyView {
     }
 
     public Column prepare(ServerPlayer viewer, LevelChunk chunk) {
-        if (!StorageFog.isOverworldLike(viewer.level())) return REAL;
+        if (!StorageFog.isOverworldLike(viewer.level()) || !BomisuMsptGovernor.isDecoysAllowed()) return REAL;
         int x = chunk.getPos().x(), z = chunk.getPos().z();
         long key = chunk.getPos().pack();
         if (!viewer.level().getServer().isSameThread()) {
@@ -133,7 +133,7 @@ public final class DecoyView {
     }
 
     void prepareTick(ServerPlayer viewer) {
-        if (!StorageFog.isOverworldLike(viewer.level())) return;
+        if (!StorageFog.isOverworldLike(viewer.level()) || !BomisuMsptGovernor.isDecoysAllowed()) return;
         updateEye(viewer);
         if (mainSent.isEmpty()) return;
         // Opening a wall invalidates its proof immediately, even for a stationary viewer.
@@ -151,7 +151,7 @@ public final class DecoyView {
 
     /** Safe to execute in a world-frozen parallel barrier; touches only this viewer's DecoyView and synchronized Geometry cache. */
     void computeTick(ServerPlayer viewer) {
-        if (!StorageFog.isOverworldLike(viewer.level()) || mainSent.isEmpty() || !refresh) return;
+        if (!StorageFog.isOverworldLike(viewer.level()) || !BomisuMsptGovernor.isDecoysAllowed() || mainSent.isEmpty() || !refresh) return;
         var loader = viewer.moonrise$getChunkLoader();
         if (loader == null) return;
         refresh = false;
@@ -179,7 +179,7 @@ public final class DecoyView {
     }
 
     void finishTick(ServerPlayer viewer) {
-        if (!StorageFog.isOverworldLike(viewer.level())) return;
+        if (!StorageFog.isOverworldLike(viewer.level()) || !BomisuMsptGovernor.isDecoysAllowed()) return;
         var loader = viewer.moonrise$getChunkLoader();
         if (loader == null) return;
         if (!withdrawals.isEmpty()) {
@@ -189,6 +189,8 @@ public final class DecoyView {
             }
             withdrawals.clear();
         }
+        // Pause optional decoy additions as soon as MSPT governor enters Level 1 (NO_RAYTRACE)
+        if (!BomisuMsptGovernor.isDecoyPromotionsAllowed()) return;
         // Previously sent real terrain is safe. Pace only optional additions; never defer a withdrawal.
         int players = viewer.level().players().size();
         int interval = Math.max(1, (players + 3) / 4);

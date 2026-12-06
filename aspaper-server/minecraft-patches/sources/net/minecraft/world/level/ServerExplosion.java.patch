@@ -1,0 +1,105 @@
+--- a/net/minecraft/world/level/ServerExplosion.java
++++ b/net/minecraft/world/level/ServerExplosion.java
+@@ -54,6 +54,7 @@ public class ServerExplosion implements Explosion {
+     public float yield;
+     // CraftBukkit end
+     public boolean excludeSourceFromDamage = true; // Paper - Allow explosions to damage source
++    public int bomisuMergeCount = 1; // Bomisu - merged PrimedTnt count
+     // Paper start - collisions optimisations
+     private static final double[] CACHED_RAYS;
+     static {
+@@ -390,6 +391,12 @@ public class ServerExplosion implements Explosion {
+             initialCache = this.getOrCacheExplosionBlock(blockX, blockY, blockZ, key, true);
+         }
+ 
++        // Bomisu start - exact early exit when explosion origin resistance stops every ray (e.g. underwater/obsidian)
++        if (com.infernalsuite.asp.level.BomisuTntOptimizer.canSkipBlockRays(initialCache.resistance, this.radius, this.fire)) {
++            return ret;
++        }
++        // Bomisu end
++
+         // only ~1/3rd of the loop iterations in vanilla will result in a ray, as it is iterating the perimeter of
+         // a 16x16x16 cube
+         // we can cache the rays and their normals as well, so that we eliminate the excess iterations / checks and
+@@ -524,7 +531,10 @@ public class ServerExplosion implements Explosion {
+                         double knockbackResistance = entity instanceof LivingEntity livingEntity
+                             ? livingEntity.getAttributeValue(Attributes.EXPLOSION_KNOCKBACK_RESISTANCE)
+                             : 0.0;
+-                        double knockbackPower = entity instanceof Player && this.level.paperConfig().environment.disableExplosionKnockback ? 0 : (1.0 - dist) * exposure * knockbackMultiplier * (1.0 - knockbackResistance); // Paper
++                        double mergeScale = this.bomisuMergeCount <= 1
++                            ? 1.0
++                            : (entity instanceof PrimedTnt ? this.bomisuMergeCount : Math.min(2.5, 1.0 + Math.log(this.bomisuMergeCount)));
++                        double knockbackPower = entity instanceof Player && this.level.paperConfig().environment.disableExplosionKnockback ? 0 : (1.0 - dist) * exposure * knockbackMultiplier * mergeScale * (1.0 - knockbackResistance); // Paper
+                         Vec3 knockback = direction.scale(knockbackPower);
+                         // CraftBukkit start - Call EntityKnockbackEvent
+                         if (entity instanceof LivingEntity) {
+@@ -623,36 +633,41 @@ public class ServerExplosion implements Explosion {
+     }
+ 
+     public int explode() {
+-        // Paper start - collision optimisations
+-        this.blockCache = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
+-        this.chunkPosCache = new long[CHUNK_CACHE_WIDTH * CHUNK_CACHE_WIDTH];
+-        java.util.Arrays.fill(this.chunkPosCache, ChunkPos.INVALID_CHUNK_POS);
+-        this.chunkCache = new net.minecraft.world.level.chunk.LevelChunk[CHUNK_CACHE_WIDTH * CHUNK_CACHE_WIDTH];
+-        this.directMappedBlockCache = new ca.spottedleaf.moonrise.patches.collisions.ExplosionBlockCache[BLOCK_EXPLOSION_CACHE_WIDTH * BLOCK_EXPLOSION_CACHE_WIDTH * BLOCK_EXPLOSION_CACHE_WIDTH];
+-        this.mutablePos = new BlockPos.MutableBlockPos();
+-        // Paper end - collision optimisations
+-        this.level.gameEvent(this.source, GameEvent.EXPLODE, this.center);
+-        List<BlockPos> toBlow = this.calculateExplodedPositions();
+-        this.hurtEntities();
+-        if (this.interactsWithBlocks()) {
+-            ProfilerFiller profiler = Profiler.get();
+-            profiler.push("explosion_blocks");
+-            this.interactWithBlocks(toBlow);
+-            profiler.pop();
+-        }
++        // Paper start - collision optimisations (Bomisu: pooled reusable scratch buffers)
++        final com.infernalsuite.asp.level.BomisuTntOptimizer.ExplosionScratch scratch =
++            com.infernalsuite.asp.level.BomisuTntOptimizer.borrowScratch();
++        this.blockCache = scratch.blockCache;
++        this.chunkPosCache = scratch.chunkPosCache;
++        this.chunkCache = scratch.chunkCache;
++        this.directMappedBlockCache = scratch.directMappedBlockCache;
++        this.mutablePos = scratch.mutablePos;
++        try {
++            // Paper end - collision optimisations
++            this.level.gameEvent(this.source, GameEvent.EXPLODE, this.center);
++            List<BlockPos> toBlow = this.calculateExplodedPositions();
++            this.hurtEntities();
++            if (this.interactsWithBlocks()) {
++                ProfilerFiller profiler = Profiler.get();
++                profiler.push("explosion_blocks");
++                this.interactWithBlocks(toBlow);
++                profiler.pop();
++            }
+ 
+-        if (this.fire) {
+-            this.createFire(toBlow);
+-        }
++            if (this.fire) {
++                this.createFire(toBlow);
++            }
+ 
+-        // Paper start - collision optimisations
+-        this.blockCache = null;
+-        this.chunkPosCache = null;
+-        this.chunkCache = null;
+-        this.directMappedBlockCache = null;
+-        this.mutablePos = null;
+-        // Paper end - collision optimisations
+-        return toBlow.size();
++            return toBlow.size();
++        } finally {
++            // Paper start - collision optimisations
++            this.blockCache = null;
++            this.chunkPosCache = null;
++            this.chunkCache = null;
++            this.directMappedBlockCache = null;
++            this.mutablePos = null;
++            com.infernalsuite.asp.level.BomisuTntOptimizer.returnScratch(scratch);
++            // Paper end - collision optimisations
++        }
+     }
+ 
+     private static void addOrAppendStack(final List<ServerExplosion.StackCollector> stacks, final ItemStack stack, final BlockPos pos) {

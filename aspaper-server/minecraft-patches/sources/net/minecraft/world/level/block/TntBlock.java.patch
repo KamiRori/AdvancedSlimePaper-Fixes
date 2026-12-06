@@ -1,0 +1,12 @@
+--- a/net/minecraft/world/level/block/TntBlock.java
++++ b/net/minecraft/world/level/block/TntBlock.java
+@@ -74,6 +74,9 @@ public class TntBlock extends Block {
+     @Override
+     public void wasExploded(final ServerLevel level, final BlockPos pos, final Explosion explosion) {
+         if (level.getGameRules().get(GameRules.TNT_EXPLODES)) {
++            if (!com.infernalsuite.asp.level.BomisuTntOptimizer.tryAcquireChainPrimeSlot(level)) {
++                return;
++            }
+             PrimedTnt primed = new PrimedTnt(level, pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, explosion.getIndirectSourceEntity());
+             primed.setFuse(PrimedTnt.getRandomShortFuse(primed.getFuse(), level.getRandom()));
+             level.addFreshEntity(primed);

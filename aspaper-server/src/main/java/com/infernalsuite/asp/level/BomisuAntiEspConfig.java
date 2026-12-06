@@ -97,11 +97,51 @@ public final class BomisuAntiEspConfig {
                 - "minecraft:zombie"
                 - "minecraft:skeleton"
                 - "minecraft:spider"
+
+            mspt-governor:
+              # Automatyczna ochrona TPS: gdy MSPT gwaltownie rosnie, najpierw calkowicie wylacza raytracing,
+              # a potem po kolei zmniejsza ilosc maskowan, aby serwer zawsze utrzymal 20 TPS bez lagow.
+              # Reczny podglad/test w grze: /bomisu-antiesp governor <auto|0|1|2|3|4>
+              enabled: true
+              # Poziom 1 (NO_RAYTRACE): wylacza calkowicie raytracing blokow (ChestSight) i promocje nowych fake sekcji
+              raytrace-off-ms: 28.0
+              # Poziom 2 (REDUCED_MASKING): dodatkowo wylacza podziemne fake stashe/spawnery i tnie budzet PlayerOcclusion o 50%
+              reduced-masking-ms: 34.0
+              # Poziom 3 (MINIMAL_MASKING): maskuje juz tylko glowne kontenery (@chests + @shulkers), PlayerOcclusion 25%
+              minimal-masking-ms: 40.0
+              # Poziom 4 (EMERGENCY_OFF): awaryjnie wylacza cale maskowanie i raycasting anti-ESP dla ratowania 20 TPS
+              emergency-off-ms: 46.0
+              # Nagly skok (ostatni tick - srednia wolna >= spike-jump-ms) natychmiast wlacza Poziom 1 bez czekania
+              spike-jump-ms: 12.0
+              # Histereza powrotu: o ile ms ponizej progu musi spasc MSPT przed powrotem na nizszy poziom
+              recovery-margin-ms: 4.0
+              # Ile kolejnych spokojnych tickow (20 = 1s) musi uplynac przed obnizeniem poziomu o 1
+              recovery-hold-ticks: 60
+
+            tnt-optimization:
+              # Optymalizacje TNT i wybuchow (zero zmiany normalnej mechaniki PvP/armat)
+              enabled: true
+              # Pomija 1352 promieni blokow gdy srodek wybuchu jest w wodzie/lawie/obsydianie (100% vanilla-exact, ~100x szybciej)
+              underwater-fast-exit: true
+              # Wielokrotnego uzytku bufory wybuchow (eliminuje alokacje GC przy lancuchach TNT)
+              reuse-scratch-buffers: true
+              # Maksymalna liczba detonacji PrimedTnt na tick na swiat (nadmiarowe przesuwaja wybuch na kolejny tick, 0 = bez limitu)
+              max-explosions-per-tick: 64
+              # Maksymalna liczba nowych PrimedTnt z reakcji lancuchowej na tick na swiat (0 = bez limitu)
+              max-chain-primes-per-tick: 128
+              # Maksymalna liczba wizualnych pakietow ClientboundExplodePacket na gracza na tick (pakiety z knockbackiem ZAWSZE wysylane!)
+              max-packets-per-player-per-tick: 8
+              # Laczenie identycznych PrimedTnt w tym samym punkcie (z zachowaniem sily knockbacku)
+              merge:
+                enabled: true
+                max-stack: 16
+                radius: 0.25
             """;
 
     public static final class Snapshot {
         public final Set<Block> raytraceBlocks;
         public final Set<Block> maskedBlocks;
+        public final Set<Block> minimalMaskedBlocks;
         public final boolean fakeStashesEnabled;
         public final int decoySeaLevel; // Integer.MIN_VALUE = auto
         public final int fakeStashChestRarity;
@@ -111,9 +151,31 @@ public final class BomisuAntiEspConfig {
         public final List<String> fakeSpawnerMobs;
         public final List<String> configuredRaytraceEntries;
 
+        // MSPT Governor
+        public final boolean govEnabled;
+        public final double govRaytraceOffMs;
+        public final double govReducedMaskingMs;
+        public final double govMinimalMaskingMs;
+        public final double govEmergencyOffMs;
+        public final double govSpikeJumpMs;
+        public final double govRecoveryMarginMs;
+        public final int govRecoveryHoldTicks;
+
+        // TNT Optimization
+        public final boolean tntEnabled;
+        public final boolean tntUnderwaterFastExit;
+        public final boolean tntReuseScratch;
+        public final int tntMaxExplosionsPerTick;
+        public final int tntMaxChainPrimesPerTick;
+        public final int tntMaxPacketsPerPlayerPerTick;
+        public final boolean tntMergeEnabled;
+        public final int tntMergeMaxStack;
+        public final double tntMergeRadius;
+
         Snapshot(
             Set<Block> raytraceBlocks,
             Set<Block> maskedBlocks,
+            Set<Block> minimalMaskedBlocks,
             boolean fakeStashesEnabled,
             int decoySeaLevel,
             int fakeStashChestRarity,
@@ -121,10 +183,28 @@ public final class BomisuAntiEspConfig {
             int fakeSpawnersRarity,
             boolean fakeSpawnersDungeonRoom,
             List<String> fakeSpawnerMobs,
-            List<String> configuredRaytraceEntries
+            List<String> configuredRaytraceEntries,
+            boolean govEnabled,
+            double govRaytraceOffMs,
+            double govReducedMaskingMs,
+            double govMinimalMaskingMs,
+            double govEmergencyOffMs,
+            double govSpikeJumpMs,
+            double govRecoveryMarginMs,
+            int govRecoveryHoldTicks,
+            boolean tntEnabled,
+            boolean tntUnderwaterFastExit,
+            boolean tntReuseScratch,
+            int tntMaxExplosionsPerTick,
+            int tntMaxChainPrimesPerTick,
+            int tntMaxPacketsPerPlayerPerTick,
+            boolean tntMergeEnabled,
+            int tntMergeMaxStack,
+            double tntMergeRadius
         ) {
             this.raytraceBlocks = raytraceBlocks;
             this.maskedBlocks = maskedBlocks;
+            this.minimalMaskedBlocks = minimalMaskedBlocks;
             this.fakeStashesEnabled = fakeStashesEnabled;
             this.decoySeaLevel = decoySeaLevel;
             this.fakeStashChestRarity = fakeStashChestRarity;
@@ -133,6 +213,23 @@ public final class BomisuAntiEspConfig {
             this.fakeSpawnersDungeonRoom = fakeSpawnersDungeonRoom;
             this.fakeSpawnerMobs = fakeSpawnerMobs;
             this.configuredRaytraceEntries = configuredRaytraceEntries;
+            this.govEnabled = govEnabled;
+            this.govRaytraceOffMs = govRaytraceOffMs;
+            this.govReducedMaskingMs = govReducedMaskingMs;
+            this.govMinimalMaskingMs = govMinimalMaskingMs;
+            this.govEmergencyOffMs = govEmergencyOffMs;
+            this.govSpikeJumpMs = govSpikeJumpMs;
+            this.govRecoveryMarginMs = govRecoveryMarginMs;
+            this.govRecoveryHoldTicks = govRecoveryHoldTicks;
+            this.tntEnabled = tntEnabled;
+            this.tntUnderwaterFastExit = tntUnderwaterFastExit;
+            this.tntReuseScratch = tntReuseScratch;
+            this.tntMaxExplosionsPerTick = tntMaxExplosionsPerTick;
+            this.tntMaxChainPrimesPerTick = tntMaxChainPrimesPerTick;
+            this.tntMaxPacketsPerPlayerPerTick = tntMaxPacketsPerPlayerPerTick;
+            this.tntMergeEnabled = tntMergeEnabled;
+            this.tntMergeMaxStack = tntMergeMaxStack;
+            this.tntMergeRadius = tntMergeRadius;
         }
     }
 
@@ -142,6 +239,10 @@ public final class BomisuAntiEspConfig {
 
     public static int version() {
         return VERSION.get();
+    }
+
+    static void bumpVersionOnly() {
+        VERSION.incrementAndGet();
     }
 
     public static Snapshot get() {
@@ -197,17 +298,33 @@ public final class BomisuAntiEspConfig {
     }
 
     public static boolean isMasked(BlockState state) {
+        if (!BomisuMsptGovernor.isMaskingAllowed()) return false;
         Block block = state.getBlock();
-        return get().maskedBlocks.contains(block)
+        Snapshot s = get();
+        if (BomisuMsptGovernor.isMinimalMaskingOnly()) {
+            return s.minimalMaskedBlocks.contains(block);
+        }
+        return s.maskedBlocks.contains(block)
             || block instanceof FlowerPotBlock
             || block instanceof AbstractCauldronBlock;
     }
 
     public static boolean isMaskedBlock(Block block) {
-        return get().maskedBlocks.contains(block)
+        if (!BomisuMsptGovernor.isMaskingAllowed()) return false;
+        Snapshot s = get();
+        if (BomisuMsptGovernor.isMinimalMaskingOnly()) {
+            return s.minimalMaskedBlocks.contains(block);
+        }
+        return s.maskedBlocks.contains(block)
             || block instanceof FlowerPotBlock
             || block instanceof AbstractCauldronBlock;
     }
+
+    public static boolean governorEnabled() { return get().govEnabled; }
+    public static boolean tntEnabled() { return get().tntEnabled; }
+    public static boolean tntUnderwaterFastExit() { return get().tntUnderwaterFastExit; }
+    public static boolean tntReuseScratch() { return get().tntReuseScratch; }
+    public static int tntMaxPacketsPerPlayerPerTick() { return get().tntMaxPacketsPerPlayerPerTick; }
 
     public static boolean fakeStashesEnabled() {
         return get().fakeStashesEnabled;
@@ -348,6 +465,10 @@ public final class BomisuAntiEspConfig {
         masked.addAll(raytraced);
         for (String entry : extraMaskedEntries) addEntry(masked, entry);
 
+        Set<Block> minimalMasked = new HashSet<>();
+        addEntry(minimalMasked, "@chests");
+        addEntry(minimalMasked, "@shulkers");
+
         boolean fakeStashesEnabled = yaml.getBoolean("fake-stashes.enabled", true);
         int decoySeaLevel = Integer.MIN_VALUE;
         if (yaml.isInt("fake-stashes.sea-level")) {
@@ -386,9 +507,29 @@ public final class BomisuAntiEspConfig {
             validMobs = List.of("minecraft:zombie", "minecraft:zombie", "minecraft:skeleton", "minecraft:spider");
         }
 
+        boolean govEnabled = yaml.getBoolean("mspt-governor.enabled", true);
+        double govRaytraceOffMs = Math.max(5.0, yaml.getDouble("mspt-governor.raytrace-off-ms", 28.0));
+        double govReducedMaskingMs = Math.max(govRaytraceOffMs + 1.0, yaml.getDouble("mspt-governor.reduced-masking-ms", 34.0));
+        double govMinimalMaskingMs = Math.max(govReducedMaskingMs + 1.0, yaml.getDouble("mspt-governor.minimal-masking-ms", 40.0));
+        double govEmergencyOffMs = Math.max(govMinimalMaskingMs + 1.0, yaml.getDouble("mspt-governor.emergency-off-ms", 46.0));
+        double govSpikeJumpMs = Math.max(2.0, yaml.getDouble("mspt-governor.spike-jump-ms", 12.0));
+        double govRecoveryMarginMs = Math.max(1.0, yaml.getDouble("mspt-governor.recovery-margin-ms", 4.0));
+        int govRecoveryHoldTicks = Math.max(10, yaml.getInt("mspt-governor.recovery-hold-ticks", 60));
+
+        boolean tntEnabled = yaml.getBoolean("tnt-optimization.enabled", true);
+        boolean tntUnderwaterFastExit = yaml.getBoolean("tnt-optimization.underwater-fast-exit", true);
+        boolean tntReuseScratch = yaml.getBoolean("tnt-optimization.reuse-scratch-buffers", true);
+        int tntMaxExplosionsPerTick = Math.max(0, yaml.getInt("tnt-optimization.max-explosions-per-tick", 64));
+        int tntMaxChainPrimesPerTick = Math.max(0, yaml.getInt("tnt-optimization.max-chain-primes-per-tick", 128));
+        int tntMaxPacketsPerPlayerPerTick = Math.max(0, yaml.getInt("tnt-optimization.max-packets-per-player-per-tick", 8));
+        boolean tntMergeEnabled = yaml.getBoolean("tnt-optimization.merge.enabled", true);
+        int tntMergeMaxStack = Math.max(1, yaml.getInt("tnt-optimization.merge.max-stack", 16));
+        double tntMergeRadius = Math.max(0.05, Math.min(2.0, yaml.getDouble("tnt-optimization.merge.radius", 0.25)));
+
         return new Snapshot(
             Set.copyOf(raytraced),
             Set.copyOf(masked),
+            Set.copyOf(minimalMasked),
             fakeStashesEnabled,
             decoySeaLevel,
             fakeStashChestRarity,
@@ -396,7 +537,24 @@ public final class BomisuAntiEspConfig {
             rarity,
             dungeonRoom,
             Collections.unmodifiableList(validMobs),
-            List.copyOf(raytraceEntries)
+            List.copyOf(raytraceEntries),
+            govEnabled,
+            govRaytraceOffMs,
+            govReducedMaskingMs,
+            govMinimalMaskingMs,
+            govEmergencyOffMs,
+            govSpikeJumpMs,
+            govRecoveryMarginMs,
+            govRecoveryHoldTicks,
+            tntEnabled,
+            tntUnderwaterFastExit,
+            tntReuseScratch,
+            tntMaxExplosionsPerTick,
+            tntMaxChainPrimesPerTick,
+            tntMaxPacketsPerPlayerPerTick,
+            tntMergeEnabled,
+            tntMergeMaxStack,
+            tntMergeRadius
         );
     }
 
@@ -420,14 +578,46 @@ public final class BomisuAntiEspConfig {
                     String worldInfo = level != null
                         ? " | Swiat " + level.dimension().identifier() + ": decoys=" + StorageFog.isOverworldLike(level) + ", seaLevel=" + StorageFog.effectiveSeaLevel(level)
                         : "";
+                    String govInfo = String.format(
+                        " | MSPT Governor: %s (fast=%.1fms slow=%.1fms%s)",
+                        BomisuMsptGovernor.levelName(BomisuMsptGovernor.level()),
+                        BomisuMsptGovernor.fastMspt(),
+                        BomisuMsptGovernor.slowMspt(),
+                        BomisuMsptGovernor.manualOverride() >= 0 ? ", MANUAL" : ""
+                    );
+                    String tntInfo = " | TNT Opt: " + (s.tntEnabled
+                        ? "ON (maxExpl=" + s.tntMaxExplosionsPerTick + "/t, merge=" + (s.tntMergeEnabled ? s.tntMergeMaxStack : "OFF") + ", fastWater=" + s.tntUnderwaterFastExit + ")"
+                        : "OFF");
                     ctx.getSource().sendSuccess(() -> Component.literal(
                         "[BomisuAntiESP] Raytrace (" + s.raytraceBlocks.size() + " blokow): " + s.configuredRaytraceEntries
                             + " | Fake stashe: " + (s.fakeStashesEnabled ? "ON (1/" + s.fakeStashChestRarity + ")" : "OFF")
                             + " | Fake spawnery: " + (s.fakeSpawnersEnabled ? "ON (1/" + s.fakeSpawnersRarity + ", dungeon=" + s.fakeSpawnersDungeonRoom + ", mobs=" + s.fakeSpawnerMobs + ")" : "OFF")
-                            + worldInfo
+                            + worldInfo + govInfo + tntInfo
                     ), false);
                     return 1;
                 }))
+                .then(Commands.literal("governor")
+                    .then(Commands.literal("auto").executes(ctx -> {
+                        BomisuMsptGovernor.setManualOverride(-1);
+                        ctx.getSource().sendSuccess(() -> Component.literal(
+                            "[BomisuAntiESP] MSPT Governor: tryb AUTO (aktualnie " + BomisuMsptGovernor.levelName(BomisuMsptGovernor.level()) + ")"
+                        ), true);
+                        return 1;
+                    }))
+                    .then(Commands.literal("0").executes(ctx -> setGovernorCmd(ctx.getSource(), 0)))
+                    .then(Commands.literal("1").executes(ctx -> setGovernorCmd(ctx.getSource(), 1)))
+                    .then(Commands.literal("2").executes(ctx -> setGovernorCmd(ctx.getSource(), 2)))
+                    .then(Commands.literal("3").executes(ctx -> setGovernorCmd(ctx.getSource(), 3)))
+                    .then(Commands.literal("4").executes(ctx -> setGovernorCmd(ctx.getSource(), 4)))
+                )
         );
+    }
+
+    private static int setGovernorCmd(CommandSourceStack source, int level) {
+        BomisuMsptGovernor.setManualOverride(level);
+        source.sendSuccess(() -> Component.literal(
+            "[BomisuAntiESP] MSPT Governor wymuszony na poziom " + BomisuMsptGovernor.levelName(level) + " (wpisz /bomisu-antiesp governor auto aby wrocic)"
+        ), true);
+        return 1;
     }
 }
