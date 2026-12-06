@@ -1,0 +1,62 @@
+--- a/net/minecraft/world/entity/ai/Brain.java
++++ b/net/minecraft/world/entity/ai/Brain.java
+@@ -47,6 +47,8 @@ public class Brain<E extends LivingEntity> {
+     private final Set<Activity> activeActivities = Sets.newHashSet();
+     private Activity defaultActivity = Activity.IDLE;
+     private long lastScheduleUpdate = -9999L;
++    private long lastParallelSensorTick = Long.MIN_VALUE;
++    private byte parallelSensorsCached = -1;
+ 
+     public static <E extends LivingEntity> Brain.Provider<E> provider(final Collection<? extends SensorType<? extends Sensor<? super E>>> sensorTypes) {
+         return new Brain.Provider<>(ImmutableList.of(), sensorTypes, var0 -> List.of());
+@@ -382,15 +384,47 @@ public class Brain<E extends LivingEntity> {
+         return this.activeActivities.contains(activity);
+     }
+ 
+-    public void tick(final ServerLevel level, final E body) {
++    public boolean hasParallelSensors() {
++        if (this.parallelSensorsCached < 0) {
++            byte found = 0;
++            for (Sensor<? super E> sensor : this.sensors.values()) {
++                if (com.infernalsuite.asp.async.sensing.ParallelSensorTicker.isParallelSafe(sensor)) {
++                    found = 1;
++                    break;
++                }
++            }
++            this.parallelSensorsCached = found;
++        }
++        return this.parallelSensorsCached == 1;
++    }
++
++    @SuppressWarnings("unchecked")
++    public void tickParallelSensors(final ServerLevel level, final LivingEntity body, final long gameTime) {
+         this.forgetOutdatedMemories();
+-        this.tickSensors(level, body);
++        final E typed = (E) body;
++        for (Sensor<? super E> sensor : this.sensors.values()) {
++            if (com.infernalsuite.asp.async.sensing.ParallelSensorTicker.isParallelSafe(sensor)) {
++                sensor.tick(level, typed);
++            }
++        }
++        this.lastParallelSensorTick = gameTime;
++    }
++
++    public void tick(final ServerLevel level, final E body) {
++        final boolean alreadyTickedParallel = this.lastParallelSensorTick == level.getGameTime();
++        if (!alreadyTickedParallel) {
++            this.forgetOutdatedMemories();
++        }
++        this.tickSensors(level, body, alreadyTickedParallel);
+         this.startEachNonRunningBehavior(level, body);
+         this.tickEachRunningBehavior(level, body);
+     }
+ 
+-    private void tickSensors(final ServerLevel level, final E body) {
++    private void tickSensors(final ServerLevel level, final E body, final boolean skipParallelSafe) {
+         for (Sensor<? super E> sensor : this.sensors.values()) {
++            if (skipParallelSafe && com.infernalsuite.asp.async.sensing.ParallelSensorTicker.isParallelSafe(sensor)) {
++                continue;
++            }
+             sensor.tick(level, body);
+         }
+     }

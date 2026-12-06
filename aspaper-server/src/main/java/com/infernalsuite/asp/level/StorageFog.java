@@ -22,20 +22,6 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 public final class StorageFog {
     public static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("bomisu.blockEsp", "true"));
     private static final long SALT = ThreadLocalRandom.current().nextLong();
-    private static final java.util.Set<Block> STORAGE = storageBlocks();
-
-    private static java.util.Set<Block> storageBlocks() {
-        var blocks = new java.util.HashSet<Block>();
-        for (BlockEntityType<?> type : java.util.List.of(BlockEntityTypes.CHEST, BlockEntityTypes.TRAPPED_CHEST,
-                BlockEntityTypes.ENDER_CHEST, BlockEntityTypes.BARREL, BlockEntityTypes.SHULKER_BOX,
-                BlockEntityTypes.DISPENSER, BlockEntityTypes.DROPPER, BlockEntityTypes.HOPPER, BlockEntityTypes.FURNACE,
-                BlockEntityTypes.BLAST_FURNACE, BlockEntityTypes.SMOKER, BlockEntityTypes.BREWING_STAND, BlockEntityTypes.CRAFTER,
-                BlockEntityTypes.SHELF, BlockEntityTypes.CHISELED_BOOKSHELF, BlockEntityTypes.DECORATED_POT,
-                BlockEntityTypes.CAMPFIRE, BlockEntityTypes.JUKEBOX, BlockEntityTypes.LECTERN, BlockEntityTypes.BEEHIVE,
-                BlockEntityTypes.BRUSHABLE_BLOCK, BlockEntityTypes.VAULT, BlockEntityTypes.TRIAL_SPAWNER,
-                BlockEntityTypes.PISTON, BlockEntityTypes.ENCHANTING_TABLE, BlockEntityTypes.BEACON)) blocks.addAll(type.validBlocks);
-        return java.util.Set.copyOf(blocks);
-    }
 
     private StorageFog() {}
 
@@ -48,10 +34,7 @@ public final class StorageFog {
     }
 
     public static boolean mask(BlockState state) {
-        // Includes non-Container holders such as lecterns, campfires, decorated pots and shelves.
-        return STORAGE.contains(state.getBlock()) || state.is(Blocks.COMPOSTER) || state.is(Blocks.RESPAWN_ANCHOR)
-                || state.is(Blocks.END_PORTAL_FRAME) || state.getBlock() instanceof net.minecraft.world.level.block.FlowerPotBlock
-                || state.getBlock() instanceof net.minecraft.world.level.block.AbstractCauldronBlock;
+        return BomisuAntiEspConfig.isMasked(state);
     }
 
     private static BlockState filler(Level level, int sy) {
@@ -122,26 +105,60 @@ public final class StorageFog {
     public static ClientboundLevelChunkWithLightPacket packet(ServerPlayer player, LevelChunk chunk) {
         var level = player.level();
         return new ClientboundLevelChunkWithLightPacket(chunk, level.getLightEngine(), null, null,
-                level.chunkPacketBlockController.shouldModify(player, chunk), player);
+                level.chunkPacketBlockController.shouldModify(player, chunk), player,
+                com.infernalsuite.asp.async.BomisuThreading.ASYNC_CHUNK_SEND);
     }
 
     public static SectionPos center(ServerPlayer player) {
         return player.storageFogCenter != null ? player.storageFogCenter : SectionPos.of(player);
     }
 
+    public static void tickLevel(net.minecraft.server.level.ServerLevel level) {
+        if (!ENABLED || !com.infernalsuite.asp.async.BomisuThreading.PARALLEL_ANTI_ESP) return;
+        var players = level.players();
+        int count = players.size();
+        if (count == 0) return;
+        ServerPlayer[] snapshot = players.toArray(new ServerPlayer[0]);
+        for (int i = 0; i < snapshot.length; i++) {
+            ServerPlayer p = snapshot[i];
+            if (p.isRemoved() || p.connection == null) continue;
+            if (p.storageFogCenter == null) p.storageFogCenter = SectionPos.of(p.blockPosition());
+            if (p.decoyView != null) p.decoyView.prepareTick(p);
+        }
+        com.infernalsuite.asp.async.BomisuThreading.runParallel(snapshot.length, 4, (from, to) -> {
+            for (int i = from; i < to; i++) {
+                ServerPlayer p = snapshot[i];
+                if (p.isRemoved() || p.connection == null) continue;
+                if (p.decoyView != null) p.decoyView.computeTick(p);
+                if (p.chestSight != null) p.chestSight.computeTick(p);
+            }
+        });
+        for (int i = 0; i < snapshot.length; i++) {
+            ServerPlayer p = snapshot[i];
+            if (p.isRemoved() || p.connection == null) continue;
+            if (p.decoyView != null) p.decoyView.finishTick(p);
+            if (p.chestSight != null) p.chestSight.flushRefresh(p);
+        }
+    }
+
     public static void move(ServerPlayer player) {
         SectionPos old = player.storageFogCenter;
         var pos = player.blockPosition();
+        boolean parallel = com.infernalsuite.asp.async.BomisuThreading.PARALLEL_ANTI_ESP;
         if (old != null && old.x() == pos.getX() >> 4 && old.y() == pos.getY() >> 4 && old.z() == pos.getZ() >> 4) {
-            player.decoyView.tick(player);
-            player.chestSight.tick(player);
+            if (!parallel) {
+                player.decoyView.tick(player);
+                player.chestSight.tick(player);
+            }
             return;
         }
         SectionPos next = SectionPos.of(pos);
         player.storageFogCenter = next;
-        player.decoyView.tick(player);
         player.chestSight.invalidate();
-        player.chestSight.tick(player);
+        if (!parallel) {
+            player.decoyView.tick(player);
+            player.chestSight.tick(player);
+        }
         var loader = player.moonrise$getChunkLoader();
         if (old == null || loader == null) return;
         for (SectionPos anchor : new SectionPos[]{old, next}) {
@@ -201,9 +218,9 @@ public final class StorageFog {
             return new ClientboundLightUpdatePacket(p, player);
         }
         if (packet instanceof ClientboundBlockEntityDataPacket p && hidden(player, p.getPos())) {
-            boolean storage = p.getType().validBlocks.stream().anyMatch(STORAGE::contains);
+            boolean storage = p.getType().validBlocks.stream().anyMatch(BomisuAntiEspConfig::isMaskedBlock);
             boolean visible = ChestSight.contains(sight.snapshot(), p.getPos())
-                    && (!storage || p.getType().validBlocks.stream().anyMatch(b -> ChestSight.chest(b.defaultBlockState())));
+                    && (!storage || p.getType().validBlocks.stream().anyMatch(BomisuAntiEspConfig::isRaytraced));
             if (!visible && (storage || synthetic(player, p.getPos()))) return null;
         }
         if (packet instanceof ClientboundBlockEventPacket p && hidden(player, p.getPos())

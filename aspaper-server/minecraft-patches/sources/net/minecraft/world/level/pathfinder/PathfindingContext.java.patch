@@ -1,0 +1,11 @@
+--- a/net/minecraft/world/level/pathfinder/PathfindingContext.java
++++ b/net/minecraft/world/level/pathfinder/PathfindingContext.java
+@@ -15,7 +15,7 @@ public class PathfindingContext {
+ 
+     public PathfindingContext(final CollisionGetter level, final Mob mob) {
+         this.level = level;
+-        if (mob.level() instanceof ServerLevel serverLevel) {
++        if (mob.level() instanceof ServerLevel serverLevel && !com.infernalsuite.asp.async.pathfinding.AsyncPathProcessor.isAsyncPathThread()) {
+             this.cache = serverLevel.getPathTypeCache();
+         } else {
+             this.cache = null;

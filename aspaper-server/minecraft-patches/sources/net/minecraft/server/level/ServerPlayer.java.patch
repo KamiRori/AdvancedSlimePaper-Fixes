@@ -13,7 +13,25 @@
          try {
              if (this.valid && (!this.isSpectator() || !this.touchingUnloadedChunk())) { // Paper - don't tick dead players that are not in the world currently (pending respawn)
                  super.tick();
-@@ -2713,6 +2718,11 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -1477,6 +1482,17 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         if (this.isRemoved()) {
+             return null;
+         }
++        // Bomisu start - defer cross-world player teleports during parallel world tick
++        if (transition.newLevel() != this.level() && com.infernalsuite.asp.async.world.BomisuWorldTicker.isCrossWorldAccess(transition.newLevel())) {
++            final TeleportTransition deferred = transition;
++            com.infernalsuite.asp.async.world.BomisuWorldTicker.deferPostWorldTick(() -> {
++                if (!this.isRemoved() && !this.isSleeping()) {
++                    this.teleport(deferred);
++                }
++            });
++            return null;
++        }
++        // Bomisu end
+ 
+         if (transition.missingRespawnBlock()) {
+             this.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.NO_RESPAWN_BLOCK_AVAILABLE, 0.0F));
+@@ -2713,6 +2729,11 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
      }
  
      public void setServerLevel(final ServerLevel level) {

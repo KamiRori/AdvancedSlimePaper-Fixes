@@ -1,75 +1,27 @@
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
-@@ -606,8 +_,35 @@
-         this.playerTickingChunks.remove((LevelChunk)chunkHolder.getCurrentChunk());
-     }
-     // Paper end - chunk tick iteration
--
--    public ServerLevel(
-+    public com.infernalsuite.asp.level.SlimeInMemoryWorld slimeInstance; // ASP
-+
-+    public ServerLevel(
-+            final MinecraftServer server,
-+            final Executor executor,
-+            final LevelStorageSource.LevelStorageAccess levelStorage,
-+            final WorldGenSettings worldGenSettings, // CraftBukkit
-+            final ResourceKey<Level> dimension,
-+            final LevelStem levelStem,
-+            final boolean isDebug,
-+            final long biomeZoomSeed,
-+            final List<CustomSpawner> customSpawners,
-+            final boolean tickTime
-+            // Paper start - add parameters
-+            , ResourceKey<LevelStem> typeKey,
-+            org.bukkit.World.Environment env,
-+            org.bukkit.generator.ChunkGenerator gen,
-+            org.bukkit.generator.BiomeProvider biomeProvider,
-+            SavedDataStorage savedDataStorage,
-+            io.papermc.paper.world.PaperWorldLoader.LoadedWorldData loadedWorldData
-+            // Paper end - add parameters
-+    ) {
-+        //ASP start
-+        this(null, server, executor, levelStorage, worldGenSettings, dimension, levelStem,
-+                isDebug, biomeZoomSeed, customSpawners, tickTime, typeKey, env, gen, biomeProvider, savedDataStorage, loadedWorldData);
-+    }
-+
-+    public ServerLevel(
-+        com.infernalsuite.asp.level.@Nullable SlimeBootstrap bootstrap,
-         final MinecraftServer server,
-         final Executor executor,
-         final LevelStorageSource.LevelStorageAccess levelStorage,
-@@ -627,6 +_,7 @@
-         io.papermc.paper.world.PaperWorldLoader.LoadedWorldData loadedWorldData
-         // Paper end - add parameters
-     ) {
-+        //ASP end
-         // CraftBukkit start
-         final io.papermc.paper.world.saveddata.PaperLevelOverrides levelData = loadedWorldData.levelOverrides();
-         savedDataStorage.set(io.papermc.paper.world.saveddata.PaperLevelOverrides.TYPE, levelData);
-@@ -648,7 +_,13 @@
-         this.server = server;
-         this.customSpawners = customSpawners;
-         this.serverLevelData = levelData;
-+        // ASP START
-         ChunkGenerator generator = levelStem.generator();
-+        ChunkGenerator result = this.getGenerator(bootstrap);
-+        if (result != null) {
-+            generator = result;
-+        }
-+        // ASP END
-         // CraftBukkit start
-         // Paper start - per-world time
-         if (!io.papermc.paper.configuration.GlobalConfiguration.get().time.affectsAllWorlds) {
-@@ -743,6 +_,12 @@
-         // Paper end - rewrite chunk system
-         this.getCraftServer().addWorld(this.getWorld()); // CraftBukkit
-     }
-+
-+    // ASP START
-+    public @Nullable ChunkGenerator getGenerator(com.infernalsuite.asp.level.@Nullable SlimeBootstrap bootstrap) {
-+        return null;
-+    }
-+    // ASP END
+@@ -235,6 +235,8 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     private @Nullable ServerClockManager clockManager;
+     public boolean hasPhysicsEvent = true; // Paper - BlockPhysicsEvent
+     public boolean hasEntityMoveEvent; // Paper - Add EntityMoveEvent
++    public boolean skipHopperEvents; // Bomisu - per-world hopper event flag for parallel worlds
++    public final java.util.ArrayList<net.minecraft.world.entity.LivingEntity> parallelSensorEntities = new java.util.ArrayList<>();
+     private static final org.bukkit.craftbukkit.persistence.CraftPersistentDataTypeRegistry DATA_TYPE_REGISTRY = new org.bukkit.craftbukkit.persistence.CraftPersistentDataTypeRegistry();
+     public final org.bukkit.craftbukkit.persistence.CraftPersistentDataContainer persistentDataContainer = new org.bukkit.craftbukkit.persistence.CraftPersistentDataContainer(DATA_TYPE_REGISTRY);
+     private final alternate.current.wire.WireHandler wireHandler = new alternate.current.wire.WireHandler(this); // Paper - optimize redstone (Alternate Current)
+@@ -901,6 +903,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         }
  
-     // Paper start
-     @Override
+         profiler.popPush("chunkSource");
++        com.infernalsuite.asp.level.StorageFog.tickLevel(this);
+         this.getChunkSource().tick(haveTime, true);
+         profiler.popPush("blockEvents");
+         if (runs) {
+@@ -927,6 +930,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+             }
+ 
+             io.papermc.paper.entity.activation.ActivationRange.activateEntities(this); // Paper - EAR
++            com.infernalsuite.asp.async.sensing.ParallelSensorTicker.tickLevelSensors(this, this.entityTickList, tickRateManager);
+             this.entityTickList
+                 .forEach(
+                     entity -> {

@@ -1,0 +1,27 @@
+--- a/net/minecraft/world/level/storage/CommandStorage.java
++++ b/net/minecraft/world/level/storage/CommandStorage.java
+@@ -22,7 +22,7 @@ public class CommandStorage {
+         this.savedDataStorage = savedDataStorage;
+     }
+ 
+-    public CompoundTag get(final Identifier id) {
++    public synchronized CompoundTag get(final Identifier id) {
+         CommandStorage.Container container = this.getContainer(id.getNamespace());
+         return container != null ? container.get(id.getPath()) : new CompoundTag();
+     }
+@@ -52,12 +52,12 @@ public class CommandStorage {
+         return newContainer;
+     }
+ 
+-    public void set(final Identifier id, final CompoundTag contents) {
++    public synchronized void set(final Identifier id, final CompoundTag contents) {
+         this.getOrCreateContainer(id.getNamespace()).put(id.getPath(), contents);
+     }
+ 
+-    public Stream<Identifier> keys() {
+-        return this.namespaces.entrySet().stream().flatMap(e -> e.getValue().getKeys(e.getKey()));
++    public synchronized Stream<Identifier> keys() {
++        return new java.util.ArrayList<>(this.namespaces.entrySet()).stream().flatMap(e -> e.getValue().getKeys(e.getKey()));
+     }
+ 
+     private static class Container extends SavedData {

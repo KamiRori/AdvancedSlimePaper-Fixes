@@ -1,6 +1,15 @@
 --- a/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java
 +++ b/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java
-@@ -47,21 +47,53 @@ public class ClientboundLevelChunkPacketData {
+@@ -30,7 +30,7 @@ public class ClientboundLevelChunkPacketData {
+     );
+     private static final int TWO_MEGABYTES = 2097152; // Paper - diff on change - if this changes, update PacketEncoder
+     private final Map<Heightmap.Types, long[]> heightmaps;
+-    private final byte[] buffer;
++    private volatile byte[] buffer;
+     private final List<ClientboundLevelChunkPacketData.BlockEntityInfo> blockEntitiesData;
+     // Paper start - Handle oversized block entities in chunks
+     private final java.util.List<net.minecraft.network.protocol.Packet<?>> extraPackets = new java.util.ArrayList<>();
+@@ -47,31 +47,101 @@ public class ClientboundLevelChunkPacketData {
          this(levelChunk, null);
      }
      public ClientboundLevelChunkPacketData(final LevelChunk levelChunk, final io.papermc.paper.antixray.ChunkPacketInfo<net.minecraft.world.level.block.state.BlockState> chunkPacketInfo) {
@@ -9,27 +18,52 @@
 +
 +    public ClientboundLevelChunkPacketData(final LevelChunk levelChunk, final io.papermc.paper.antixray.ChunkPacketInfo<net.minecraft.world.level.block.state.BlockState> chunkPacketInfo, final @Nullable SectionPos center, final long salt, Map<Long, java.util.BitSet> sight, com.infernalsuite.asp.level.DecoyView.Column view) {
          // Paper end - Anti-Xray - Add chunk packet info
-         this.heightmaps = levelChunk.getHeightmaps()
-             .stream()
-             .filter(entryx -> ((Heightmap.Types)entryx.getKey()).sendToClient())
-             .collect(Collectors.toMap(Entry::getKey, entryx -> (long[])((Heightmap)entryx.getValue()).getRawData().clone()));
+-        this.heightmaps = levelChunk.getHeightmaps()
+-            .stream()
+-            .filter(entryx -> ((Heightmap.Types)entryx.getKey()).sendToClient())
+-            .collect(Collectors.toMap(Entry::getKey, entryx -> (long[])((Heightmap)entryx.getValue()).getRawData().clone()));
 -        this.buffer = new byte[calculateChunkSize(levelChunk)];
+-        // Paper start - Anti-Xray - Add chunk packet info
+-        if (chunkPacketInfo != null) {
+-            chunkPacketInfo.setBuffer(this.buffer);
++        this.heightmaps = captureHeightmaps(levelChunk);
++        LevelChunkSection[] sections = projectSections(levelChunk, center, salt, sight, view);
++        this.blockEntitiesData = captureBlockEntities(levelChunk, sections, center, salt, sight, view, this.extraPackets);
++        this.encodeSections(sections, chunkPacketInfo);
++    }
++
++    /** Two-stage constructor for Async Chunk Sending: captures metadata on tick thread, encodes bytes off-thread. */
++    ClientboundLevelChunkPacketData(final LevelChunk levelChunk, final LevelChunkSection[] sections, final @Nullable SectionPos center,
++                                    final long salt, Map<Long, java.util.BitSet> sight, com.infernalsuite.asp.level.DecoyView.Column view) {
++        this.heightmaps = captureHeightmaps(levelChunk);
++        this.blockEntitiesData = captureBlockEntities(levelChunk, sections, center, salt, sight, view, this.extraPackets);
++    }
++
++    static LevelChunkSection[] projectSections(final LevelChunk levelChunk, final @Nullable SectionPos center, final long salt,
++                                               Map<Long, java.util.BitSet> sight, com.infernalsuite.asp.level.DecoyView.Column view) {
 +        LevelChunkSection[] sections = levelChunk.getSections();
 +        if (center != null) {
 +            sections = sections.clone();
 +            for (int i = 0; i < sections.length; ++i) sections[i] = com.infernalsuite.asp.level.StorageFog.project(levelChunk, i, center, salt, sight, view);
 +        }
-+        int size = 0;
-+        for (LevelChunkSection section : sections) size += section.getSerializedSize();
-+        this.buffer = new byte[size];
-         // Paper start - Anti-Xray - Add chunk packet info
-         if (chunkPacketInfo != null) {
-             chunkPacketInfo.setBuffer(this.buffer);
-         }
--        extractChunkData(new FriendlyByteBuf(this.getWriteBuffer()), levelChunk, chunkPacketInfo);
-+        FriendlyByteBuf output = new FriendlyByteBuf(this.getWriteBuffer());
-+        for (int i = 0; i < sections.length; ++i) sections[i].write(output, chunkPacketInfo, i);
-         this.blockEntitiesData = Lists.newArrayList();
++        return sections;
++    }
++
++    private static Map<Heightmap.Types, long[]> captureHeightmaps(final LevelChunk levelChunk) {
++        Map<Heightmap.Types, long[]> map = new EnumMap<>(Heightmap.Types.class);
++        for (Entry<Heightmap.Types, Heightmap> entry : levelChunk.getHeightmaps()) {
++            if (entry.getKey().sendToClient()) {
++                map.put(entry.getKey(), entry.getValue().getRawData().clone());
++            }
++        }
++        return map;
++    }
++
++    private static List<ClientboundLevelChunkPacketData.BlockEntityInfo> captureBlockEntities(
++            final LevelChunk levelChunk, final LevelChunkSection[] sections, final @Nullable SectionPos center, final long salt,
++            Map<Long, java.util.BitSet> sight, com.infernalsuite.asp.level.DecoyView.Column view,
++            final List<net.minecraft.network.protocol.Packet<?>> extraPackets) {
++        List<ClientboundLevelChunkPacketData.BlockEntityInfo> list = Lists.newArrayList();
 +        if (center != null) {
 +            for (int i = 0; i < sections.length; ++i) {
 +                int sy = levelChunk.getMinSectionY() + i;
@@ -41,11 +75,13 @@
 +                        if (visible != null && visible.get(pos)
 +                                && com.infernalsuite.asp.level.ChestSight.exposable(levelChunk.getSection(i).getBlockState(pos & 15, pos >> 8, (pos >> 4) & 15))) continue;
 +                        int packedXZ = ((pos & 15) << 4) | ((pos >> 4) & 15);
-+                        this.blockEntitiesData.add(new BlockEntityInfo(packedXZ, sy * 16 + (pos >> 8), tile.type(), tile.tag()));
++                        list.add(new BlockEntityInfo(packedXZ, sy * 16 + (pos >> 8), tile.type(), tile.tag()));
 +                    }
 +                }
 +            }
-+        }
+         }
+-        extractChunkData(new FriendlyByteBuf(this.getWriteBuffer()), levelChunk, chunkPacketInfo);
+-        this.blockEntitiesData = Lists.newArrayList();
          int totalTileEntities = 0; // Paper - Handle oversized block entities in chunks
  
          for (Entry<BlockPos, BlockEntity> entry : levelChunk.getBlockEntities().entrySet()) {
@@ -56,7 +92,38 @@
              // Paper start - Handle oversized block entities in chunks
              if (++totalTileEntities > BLOCK_ENTITY_LIMIT) {
                  net.minecraft.network.protocol.Packet<ClientGamePacketListener> packet = entry.getValue().getUpdatePacket();
-@@ -94,16 +126,6 @@ public class ClientboundLevelChunkPacketData {
+                 if (packet != null) {
+-                    this.extraPackets.add(packet);
++                    extraPackets.add(packet);
+                     continue;
+                 }
+             }
+             // Paper end - Handle oversized block entities in chunks
+-            this.blockEntitiesData.add(ClientboundLevelChunkPacketData.BlockEntityInfo.create(entry.getValue()));
++            list.add(ClientboundLevelChunkPacketData.BlockEntityInfo.create(entry.getValue()));
++        }
++        return list;
++    }
++
++    void encodeSections(final LevelChunkSection[] sections, final io.papermc.paper.antixray.@Nullable ChunkPacketInfo<net.minecraft.world.level.block.state.BlockState> chunkPacketInfo) {
++        int estimated = 0;
++        for (LevelChunkSection section : sections) estimated += section.getSerializedSize();
++        ByteBuf dynamic = Unpooled.buffer(estimated + 64);
++        try {
++            FriendlyByteBuf output = new FriendlyByteBuf(dynamic);
++            for (int i = 0; i < sections.length; ++i) sections[i].write(output, chunkPacketInfo, i);
++            byte[] encoded = new byte[dynamic.readableBytes()];
++            dynamic.getBytes(0, encoded);
++            this.buffer = encoded;
++            if (chunkPacketInfo != null) {
++                chunkPacketInfo.setBuffer(encoded);
++            }
++        } finally {
++            dynamic.release();
+         }
+     }
+ 
+@@ -94,16 +164,6 @@ public class ClientboundLevelChunkPacketData {
          ClientboundLevelChunkPacketData.BlockEntityInfo.LIST_STREAM_CODEC.encode(output, this.blockEntitiesData);
      }
  

@@ -1,0 +1,13 @@
+--- a/net/minecraft/world/level/pathfinder/PathFinder.java
++++ b/net/minecraft/world/level/pathfinder/PathFinder.java
+@@ -40,6 +40,10 @@ public class PathFinder {
+         this.maxVisitedNodes = maxVisitedNodes;
+     }
+ 
++    public int getMaxVisitedNodes() {
++        return this.maxVisitedNodes;
++    }
++
+     public @Nullable Path findPath(
+         final PathNavigationRegion level,
+         final Mob entity,

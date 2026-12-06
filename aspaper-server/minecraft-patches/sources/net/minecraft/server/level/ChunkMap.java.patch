@@ -1,18 +1,44 @@
 --- a/net/minecraft/server/level/ChunkMap.java
 +++ b/net/minecraft/server/level/ChunkMap.java
-@@ -1060,7 +1060,11 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+@@ -1060,25 +1060,35 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
          this.iteratingTrackerEntities = false;
      }
  
 +    public final com.infernalsuite.asp.level.PlayerOcclusion playerOcclusion =
 +        com.infernalsuite.asp.level.PlayerOcclusion.ENABLED ? new com.infernalsuite.asp.level.PlayerOcclusion() : null;
++    private final com.infernalsuite.asp.async.tracking.ParallelEntityTracker parallelTracker =
++        new com.infernalsuite.asp.async.tracking.ParallelEntityTracker();
 +
      private void newTrackerTick() {
 +        if (this.playerOcclusion != null) this.playerOcclusion.beginTick(this.level);
          this.iteratingTrackerEntities = true;
          try {
              final ca.spottedleaf.moonrise.common.list.ReferenceList<net.minecraft.world.entity.Entity> trackerEntities = this.trackerEntities;
-@@ -1079,6 +1083,8 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+-            final Entity[] trackerEntitiesRaw = trackerEntities.getRawDataUnchecked();
+-            for (int i = 0, len = trackerEntities.size(); i < len; ++i) {
+-                final Entity entity = trackerEntitiesRaw[i];
+-                final ChunkMap.TrackedEntity tracker = ((ca.spottedleaf.moonrise.patches.entity_tracker.EntityTrackerEntity)entity).moonrise$getTrackedEntity();
+-                if (tracker == null) {
+-                    continue;
+-                }
+-                ((ca.spottedleaf.moonrise.patches.entity_tracker.EntityTrackerTrackedEntity)tracker).moonrise$tick(((ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity)entity).moonrise$getChunkData().nearbyPlayers);
+-                if (((ca.spottedleaf.moonrise.patches.entity_tracker.EntityTrackerTrackedEntity)tracker).moonrise$hasPlayers()
+-                    || ((ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity)entity).moonrise$getChunkStatus().isOrAfter(FullChunkStatus.ENTITY_TICKING)) {
+-                    tracker.serverEntity.sendChanges();
++            if (!this.parallelTracker.tick(trackerEntities)) {
++                final Entity[] trackerEntitiesRaw = trackerEntities.getRawDataUnchecked();
++                for (int i = 0, len = trackerEntities.size(); i < len; ++i) {
++                    final Entity entity = trackerEntitiesRaw[i];
++                    final ChunkMap.TrackedEntity tracker = ((ca.spottedleaf.moonrise.patches.entity_tracker.EntityTrackerEntity)entity).moonrise$getTrackedEntity();
++                    if (tracker == null) {
++                        continue;
++                    }
++                    ((ca.spottedleaf.moonrise.patches.entity_tracker.EntityTrackerTrackedEntity)tracker).moonrise$tick(((ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity)entity).moonrise$getChunkData().nearbyPlayers);
++                    if (((ca.spottedleaf.moonrise.patches.entity_tracker.EntityTrackerTrackedEntity)tracker).moonrise$hasPlayers()
++                        || ((ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity)entity).moonrise$getChunkStatus().isOrAfter(FullChunkStatus.ENTITY_TICKING)) {
++                        tracker.serverEntity.sendChanges();
++                    }
+                 }
              }
          } finally {
              this.iteratingTrackerEntities = false;
@@ -21,7 +47,118 @@
          }
      }
      // Paper end - optimise entity tracker
-@@ -1370,6 +1376,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+@@ -1317,6 +1327,110 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+         public final boolean moonrise$hasPlayers() {
+             return !this.seenBy.isEmpty();
+         }
++
++        // Bomisu start - Level 3.1 parallel entity tracker read-only visibility scan
++        public final void collectParallelUpdates(
++            final ca.spottedleaf.moonrise.common.misc.NearbyPlayers.TrackedChunk chunk,
++            final com.infernalsuite.asp.async.tracking.ParallelEntityTracker.WorkerBuffer out
++        ) {
++            if (chunk == null) {
++                this.lastChunkUpdate = -1L;
++                this.lastTrackedChunk = null;
++                if (!this.seenBy.isEmpty()) {
++                    out.addClear(this);
++                }
++                return;
++            }
++
++            final ca.spottedleaf.moonrise.common.list.ReferenceList<ServerPlayer> players =
++                chunk.getPlayers(ca.spottedleaf.moonrise.common.misc.NearbyPlayers.NearbyMapType.VIEW_DISTANCE);
++            if (players == null) {
++                this.lastChunkUpdate = -1L;
++                this.lastTrackedChunk = null;
++                if (!this.seenBy.isEmpty()) {
++                    out.addClear(this);
++                }
++                return;
++            }
++
++            final long lastChunkUpdate = this.lastChunkUpdate;
++            final long currChunkUpdate = chunk.getUpdateCount();
++            final ca.spottedleaf.moonrise.common.misc.NearbyPlayers.TrackedChunk lastTrackedChunk = this.lastTrackedChunk;
++            this.lastChunkUpdate = currChunkUpdate;
++            this.lastTrackedChunk = chunk;
++
++            final Entity entity = this.entity;
++            final double entityX = entity.getX();
++            final double entityY = entity.getY();
++            final double entityZ = entity.getZ();
++            final int chunkX = entity.chunkPosition().x();
++            final int chunkZ = entity.chunkPosition().z();
++            final double effectiveRange = this.getEffectiveRange();
++            final boolean trackingRangeYEnabled = ChunkMap.this.level.paperConfig().entities.trackingRangeY.enabled;
++            final double rangeY = trackingRangeYEnabled ? ChunkMap.this.level.paperConfig().entities.trackingRangeY.get(entity, -1) : -1;
++            final double rangeYSqr = rangeY != -1 ? rangeY * rangeY : -1;
++            final com.infernalsuite.asp.level.PlayerOcclusion occlusion = ChunkMap.this.playerOcclusion;
++            final boolean needsOcclusion = occlusion != null && entity instanceof ServerPlayer && !entity.isSpectator();
++
++            final ServerPlayer[] playersRaw = players.getRawDataUnchecked();
++            for (int i = 0, len = players.size(); i < len; ++i) {
++                final ServerPlayer player = playersRaw[i];
++                if (player == entity) {
++                    continue;
++                }
++                final double dx = player.getX() - entityX;
++                final double dz = player.getZ() - entityZ;
++                final int playerViewDistance = ChunkMap.this.getPlayerViewDistance(player);
++                final double visibleRange = Math.min(effectiveRange, playerViewDistance * 16);
++                boolean visibleToPlayer = (dx * dx + dz * dz) <= (visibleRange * visibleRange);
++                if (visibleToPlayer && rangeYSqr != -1) {
++                    final double dy = player.getY() - entityY;
++                    visibleToPlayer = (dy * dy) <= rangeYSqr;
++                }
++                if (visibleToPlayer) {
++                    visibleToPlayer = entity.broadcastToPlayer(player)
++                        && ChunkMap.this.isChunkTracked(player, chunkX, chunkZ)
++                        && player.getBukkitEntity().canSee(entity.getBukkitEntity());
++                }
++                if (visibleToPlayer && needsOcclusion && !player.isSpectator()) {
++                    // Always run PlayerOcclusion.evaluate on the world tick thread to preserve FIFO and continuous-tick hysteresis
++                    out.addOcclusionEval(this, player);
++                } else {
++                    final boolean alreadySeen = this.seenBy.contains(player.connection);
++                    if (visibleToPlayer && !alreadySeen) {
++                        out.addPairing(this, player);
++                    } else if (!visibleToPlayer && alreadySeen) {
++                        out.addRemove(this, player);
++                    }
++                }
++            }
++
++            if ((lastChunkUpdate != currChunkUpdate || lastTrackedChunk != chunk) && !this.seenBy.isEmpty()) {
++                for (final ServerPlayerConnection conn : this.seenBy) {
++                    final ServerPlayer player = conn.getPlayer();
++                    if (!players.contains(player)) {
++                        out.addRemove(this, player);
++                    }
++                }
++            }
++        }
++
++        public final void addPlayerDirect(final ServerPlayer player) {
++            org.spigotmc.AsyncCatcher.catchOp("player tracker update"); // Spigot
++            if (this.seenBy.add(player.connection)) {
++                if (io.papermc.paper.event.player.PlayerTrackEntityEvent.getHandlerList().getRegisteredListeners().length == 0
++                    || new io.papermc.paper.event.player.PlayerTrackEntityEvent(player.getBukkitEntity(), this.entity.getBukkitEntity()).callEvent()) {
++                    this.serverEntity.addPairing(player);
++                    if (playerOcclusion != null && this.entity instanceof ServerPlayer target) playerOcclusion.pairingChanged(player, target, true);
++                    if (this.seenBy.size() == 1) {
++                        ChunkMap.this.level.debugSynchronizers().registerEntity(this.entity);
++                    }
++                    ChunkMap.this.level.debugSynchronizers().startTrackingEntity(player, this.entity);
++                }
++                this.serverEntity.onPlayerAdd();
++            }
++        }
++        // Bomisu end
+         // Paper end - optimise entity tracker
+ 
+         public TrackedEntity(final Entity entity, final int range, final int updateInterval, final boolean trackDelta) {
+@@ -1370,6 +1484,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
              org.spigotmc.AsyncCatcher.catchOp("player tracker clear"); // Spigot
              if (this.seenBy.remove(player.connection)) {
                  this.serverEntity.removePairing(player);
@@ -29,7 +166,7 @@
                  if (this.seenBy.isEmpty()) {
                      ChunkMap.this.level.debugSynchronizers().dropEntity(this.entity);
                  }
-@@ -1406,11 +1413,16 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+@@ -1406,11 +1521,16 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
                      visibleToPlayer = false;
                  }
                  // CraftBukkit end

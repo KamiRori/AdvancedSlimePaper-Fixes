@@ -1,0 +1,96 @@
+--- a/net/minecraft/world/entity/ai/navigation/PathNavigation.java
++++ b/net/minecraft/world/entity/ai/navigation/PathNavigation.java
+@@ -167,7 +167,7 @@ public abstract class PathNavigation {
+             return null;
+         }
+ 
+-        if (this.path != null && !this.path.isDone() && targets.contains(this.targetPos)) {
++        if (this.path != null && (!this.path.isProcessed() || !this.path.isDone()) && targets.contains(this.targetPos)) {
+             return this.path;
+         }
+ 
+@@ -193,6 +193,23 @@ public abstract class PathNavigation {
+         BlockPos fromPos = above ? this.mob.blockPosition().above() : this.mob.blockPosition();
+         int radius = (int)(maxPathLength + radiusOffset);
+         PathNavigationRegion region = new PathNavigationRegion(this.level, fromPos.offset(-radius, -radius, -radius), fromPos.offset(radius, radius, radius));
++        if (com.infernalsuite.asp.async.pathfinding.AsyncPathProcessor.canRunAsync(this.nodeEvaluator)) {
++            com.infernalsuite.asp.async.pathfinding.AsyncPath asyncPath = com.infernalsuite.asp.async.pathfinding.AsyncPathProcessor.submit(
++                this.nodeEvaluator,
++                this.pathFinder.getMaxVisitedNodes(),
++                region,
++                this.mob,
++                targets,
++                maxPathLength,
++                reachRange,
++                this.maxVisitedNodesMultiplier
++            );
++            profiler.pop();
++            this.targetPos = targets.iterator().next();
++            this.reachRange = reachRange;
++            this.resetStuckTimeout();
++            return asyncPath;
++        }
+         Path path = this.pathFinder.findPath(region, this.mob, targets, maxPathLength, reachRange, this.maxVisitedNodesMultiplier);
+         profiler.pop();
+         if (path != null && path.getTarget() != null) {
+@@ -243,6 +260,15 @@ public abstract class PathNavigation {
+             return false;
+         }
+ 
++        if (!newPath.isProcessed()) {
++            this.path = newPath;
++            this.speedModifier = speedModifier;
++            Vec3 mobPos = this.getTempMobPos();
++            this.lastStuckCheck = this.tick;
++            this.lastStuckCheckPos = mobPos;
++            return true;
++        }
++
+         if (!newPath.sameAs(this.path)) {
+             this.path = newPath;
+         }
+@@ -273,6 +299,26 @@ public abstract class PathNavigation {
+             this.recomputePath();
+         }
+ 
++        if (this.path instanceof com.infernalsuite.asp.async.pathfinding.AsyncPath asyncPath) {
++            if (!asyncPath.isProcessed()) {
++                return;
++            }
++            if (asyncPath.consumeFirstReadyTick()) {
++                if (asyncPath.getNodeCount() <= 0) {
++                    this.path = null;
++                    return;
++                }
++                this.trimPath();
++                if (this.path != null && this.path.getNodeCount() <= 0) {
++                    this.path = null;
++                    return;
++                }
++                if (asyncPath.getTarget() != null) {
++                    this.targetPos = asyncPath.getTarget();
++                }
++            }
++        }
++
+         if (!this.isDone()) {
+             if (this.canUpdatePath()) {
+                 this.followThePath();
+@@ -390,7 +436,7 @@ public abstract class PathNavigation {
+     }
+ 
+     public boolean isDone() {
+-        return this.path == null || this.path.isDone();
++        return this.path == null || (this.path.isProcessed() && this.path.isDone());
+     }
+ 
+     public boolean isInProgress() {
+@@ -457,7 +503,7 @@ public abstract class PathNavigation {
+     public boolean shouldRecomputePath(final BlockPos pos) {
+         if (this.hasDelayedRecomputation) {
+             return false;
+-        } else if (this.path != null && !this.path.isDone() && this.path.getNodeCount() != 0) {
++        } else if (this.path != null && this.path.isProcessed() && !this.path.isDone() && this.path.getNodeCount() != 0) {
+             Node target = this.path.getEndNode();
+             Vec3 middlePos = new Vec3((target.x + this.mob.getX()) / 2.0, (target.y + this.mob.getY()) / 2.0, (target.z + this.mob.getZ()) / 2.0);
+             return pos.closerToCenterThan(middlePos, this.path.getNodeCount() - this.path.getNextNodeIndex());

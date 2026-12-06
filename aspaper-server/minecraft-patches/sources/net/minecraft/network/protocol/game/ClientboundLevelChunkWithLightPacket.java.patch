@@ -1,6 +1,15 @@
 --- a/net/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket.java
 +++ b/net/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket.java
-@@ -47,13 +47,24 @@ public class ClientboundLevelChunkWithLightPacket implements Packet<ClientGamePa
+@@ -17,7 +17,7 @@ public class ClientboundLevelChunkWithLightPacket implements Packet<ClientGamePa
+     private final int x;
+     private final int z;
+     private final ClientboundLevelChunkPacketData chunkData;
+-    private final ClientboundLightUpdatePacketData lightData;
++    private volatile ClientboundLightUpdatePacketData lightData;
+     // Paper start - Async-Anti-Xray - Ready flag for the connection, add chunk packet info
+     private volatile boolean ready;
+     @Override
+@@ -47,13 +47,50 @@ public class ClientboundLevelChunkWithLightPacket implements Packet<ClientGamePa
          final @Nullable BitSet blockChangedLightSectionFilter,
          final boolean modifyBlocks
      ) {
@@ -9,6 +18,11 @@
 +
 +    public ClientboundLevelChunkWithLightPacket(LevelChunk levelChunk, LevelLightEngine lightEngine, @Nullable BitSet skyChangedLightSectionFilter,
 +            @Nullable BitSet blockChangedLightSectionFilter, boolean modifyBlocks, net.minecraft.server.level.@Nullable ServerPlayer viewer) {
++        this(levelChunk, lightEngine, skyChangedLightSectionFilter, blockChangedLightSectionFilter, modifyBlocks, viewer, false);
++    }
++
++    public ClientboundLevelChunkWithLightPacket(LevelChunk levelChunk, LevelLightEngine lightEngine, @Nullable BitSet skyChangedLightSectionFilter,
++            @Nullable BitSet blockChangedLightSectionFilter, boolean modifyBlocks, net.minecraft.server.level.@Nullable ServerPlayer viewer, boolean async) {
          // Paper end - Anti-Xray
          ChunkPos chunkPos = levelChunk.getPos();
          this.x = chunkPos.x();
@@ -21,6 +35,27 @@
 +        if (viewer != null) viewer.chestSight.prepare(viewer, levelChunk);
 +        java.util.Map<Long, BitSet> sight = viewer == null ? java.util.Map.of() : viewer.chestSight.snapshot();
 +        var view = viewer == null ? com.infernalsuite.asp.level.DecoyView.REAL : viewer.decoyView.prepare(viewer, levelChunk);
++        if (async && com.infernalsuite.asp.async.BomisuThreading.CHUNK_SEND_POOL != null
++                && !com.infernalsuite.asp.async.BomisuThreading.CHUNK_SEND_POOL.isShutdown()) {
++            var sections = ClientboundLevelChunkPacketData.projectSections(levelChunk, center, salt, sight, view);
++            this.chunkData = new ClientboundLevelChunkPacketData(levelChunk, sections, center, salt, sight, view);
++            com.infernalsuite.asp.async.BomisuThreading.CHUNK_SEND_POOL.execute(() -> {
++                try {
++                    this.chunkData.encodeSections(sections, chunkPacketInfo);
++                    ClientboundLightUpdatePacketData light = new ClientboundLightUpdatePacketData(chunkPos, lightEngine, skyChangedLightSectionFilter, blockChangedLightSectionFilter, levelChunk, center, view);
++                    if (center != null) light.maskBuried(levelChunk.getLevel(), chunkPos.x(), chunkPos.z(), center, salt, sight, view);
++                    this.lightData = light;
++                    levelChunk.getLevel().chunkPacketBlockController.modifyBlocks(this, chunkPacketInfo);
++                } catch (Throwable t) {
++                    com.mojang.logging.LogUtils.getClassLogger().error("Async chunk packet encode failed for {}", chunkPos, t);
++                    if (this.lightData == null) {
++                        this.lightData = new ClientboundLightUpdatePacketData(chunkPos, lightEngine, skyChangedLightSectionFilter, blockChangedLightSectionFilter, levelChunk, center, view);
++                    }
++                    this.setReady(true);
++                }
++            });
++            return;
++        }
 +        this.chunkData = new ClientboundLevelChunkPacketData(levelChunk, chunkPacketInfo, center, salt, sight, view);
 +        this.lightData = new ClientboundLightUpdatePacketData(chunkPos, lightEngine, skyChangedLightSectionFilter, blockChangedLightSectionFilter, levelChunk, center, view);
 +        if (center != null) this.lightData.maskBuried(levelChunk.getLevel(), chunkPos.x(), chunkPos.z(), center, salt, sight, view);

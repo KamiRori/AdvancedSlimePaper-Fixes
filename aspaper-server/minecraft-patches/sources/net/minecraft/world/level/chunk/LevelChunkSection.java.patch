@@ -1,14 +1,14 @@
 --- a/net/minecraft/world/level/chunk/LevelChunkSection.java
 +++ b/net/minecraft/world/level/chunk/LevelChunkSection.java
-@@ -72,6 +72,115 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
+@@ -72,6 +72,151 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
          return this.states.get(sectionX, sectionY, sectionZ);
      }
  
 +    // Lazy rows of fully opaque blocks, shared by viewers. Only queried on loaded server chunks.
-+    private int[] fogRows;
-+    private byte fogSolidState; // 0 = unknown, 1 = all solid, 2 = mixed, 3 = none solid
-+    private int fogTop = -2;
-+    private boolean fogSkyObserved;
++    private volatile int[] fogRows;
++    private volatile byte fogSolidState; // 0 = unknown, 1 = all solid, 2 = mixed, 3 = none solid
++    private volatile int fogTop = -2;
++    private volatile boolean fogSkyObserved;
 +
 +    public void observeFogSky() {
 +        this.fogSkyObserved = true;
@@ -30,12 +30,14 @@
 +        return this.fogTop = -1;
 +    }
 +    private static final short[] NO_FOG_STORAGE = new short[0];
-+    private short[] fogStoragePositions;
++    private volatile int fogConfigVersion;
++    private volatile short[] fogStoragePositions;
++    private volatile short[] fogRaytracePositions;
 +    public LevelChunkSection fogMaskedSection;
 +    private java.lang.ref.WeakReference<com.infernalsuite.asp.level.DecoyView.Geometry> fogObserverSingle;
 +    private java.util.WeakHashMap<com.infernalsuite.asp.level.DecoyView.Geometry, Boolean> fogObservers;
 +
-+    public void watchFogGeometry(com.infernalsuite.asp.level.DecoyView.Geometry geometry) {
++    public synchronized void watchFogGeometry(com.infernalsuite.asp.level.DecoyView.Geometry geometry) {
 +        var ref = geometry.selfRef;
 +        var single = this.fogObserverSingle;
 +        if (single == ref) return;
@@ -52,7 +54,7 @@
 +        this.fogObserverSingle = ref;
 +    }
 +
-+    public void invalidateFogObservers() {
++    public synchronized void invalidateFogObservers() {
 +        var single = this.fogObserverSingle;
 +        if (single != null) {
 +            var g = single.get();
@@ -65,15 +67,40 @@
 +        }
 +    }
 +
-+    /** Main-thread projection only. Index positions, never player-dependent visibility or block states. */
++    private void syncFogConfigVersion() {
++        int ver = com.infernalsuite.asp.level.BomisuAntiEspConfig.version();
++        if (this.fogConfigVersion != ver) {
++            this.fogStoragePositions = null;
++            this.fogRaytracePositions = null;
++            this.fogMaskedSection = null;
++            this.fogConfigVersion = ver;
++        }
++    }
++
++    /** Index positions of masked storage/configured blocks, never player-dependent visibility or block states. */
 +    public short[] fogStoragePositions() {
-+        if (this.fogStoragePositions != null) return this.fogStoragePositions;
++        this.syncFogConfigVersion();
++        short[] cached = this.fogStoragePositions;
++        if (cached != null) return cached;
 +        if (!this.states.maybeHas(com.infernalsuite.asp.level.StorageFog::mask)) return this.fogStoragePositions = NO_FOG_STORAGE;
 +        var matches = new it.unimi.dsi.fastutil.shorts.ShortArrayList();
 +        for (short i = 0; i < 4096; ++i) {
 +            if (com.infernalsuite.asp.level.StorageFog.mask(this.getBlockState(i & 15, i >> 8, i >> 4 & 15))) matches.add(i);
 +        }
 +        return this.fogStoragePositions = matches.isEmpty() ? NO_FOG_STORAGE : matches.toShortArray();
++    }
++
++    /** Thread-safe lazy index positions of raytraced blocks (chests, furnaces, composters, shulkers, etc.). */
++    public short[] fogRaytracePositions() {
++        this.syncFogConfigVersion();
++        short[] cached = this.fogRaytracePositions;
++        if (cached != null) return cached;
++        if (!this.states.maybeHas(com.infernalsuite.asp.level.ChestSight::chest)) return this.fogRaytracePositions = NO_FOG_STORAGE;
++        var matches = new it.unimi.dsi.fastutil.shorts.ShortArrayList();
++        for (short i = 0; i < 4096; ++i) {
++            if (com.infernalsuite.asp.level.ChestSight.chest(this.getBlockState(i & 15, i >> 8, i >> 4 & 15))) matches.add(i);
++        }
++        return this.fogRaytracePositions = matches.isEmpty() ? NO_FOG_STORAGE : matches.toShortArray();
 +    }
 +
 +    public boolean fogOpaqueRectangle(int axis, int normal, int u0, int u1, int v0, int v1) {
@@ -85,11 +112,20 @@
 +        }
 +        if (solid == 1) return true;
 +        if (this.nonEmptyBlockCount < (u1 - u0 + 1) * (v1 - v0 + 1)) return false;
-+        if (this.fogRows == null) this.fogRows = new int[3 * 256];
++        int[] rows = this.fogRows;
++        if (rows == null) {
++            synchronized (this) {
++                rows = this.fogRows;
++                if (rows == null) {
++                    rows = new int[3 * 256];
++                    this.fogRows = rows;
++                }
++            }
++        }
 +        int mask = ((2 << u1) - 1) & (-1 << u0);
 +        for (int v = v0; v <= v1; v++) {
 +            int index = axis * 256 + normal * 16 + v;
-+            int row = this.fogRows[index];
++            int row = rows[index];
 +            if (row == 0) {
 +                row = 1 << 16; // computed, including an entirely transparent row
 +                for (int u = 0; u < 16; u++) {
@@ -100,7 +136,7 @@
 +                    };
 +                    if (state.isSolidRender()) row |= 1 << u;
 +                }
-+                this.fogRows[index] = row;
++                rows[index] = row;
 +            }
 +            if ((row & mask) != mask) return false;
 +        }
@@ -116,7 +152,7 @@
      public FluidState getFluidState(final int sectionX, final int sectionY, final int sectionZ) {
          return this.states.get(sectionX, sectionY, sectionZ).getFluidState(); // Paper - Perf: Optimise LevelChunk#getFluidState; diff on change - we expect this to be effectively just get(x, y, z).getFluidState(). If this changes we need to check other patches that use BlockBehaviour#getFluidState.
      }
-@@ -135,6 +244,21 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
+@@ -135,6 +280,23 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
              previous = this.states.getAndSetUnchecked(sectionX, sectionY, sectionZ, state);
          }
  
@@ -135,10 +171,12 @@
 +        }
 +        if (this.fogStoragePositions != null && previous != state
 +                && com.infernalsuite.asp.level.StorageFog.mask(previous) != com.infernalsuite.asp.level.StorageFog.mask(state)) this.fogStoragePositions = null;
++        if (this.fogRaytracePositions != null && previous != state
++                && com.infernalsuite.asp.level.ChestSight.chest(previous) != com.infernalsuite.asp.level.ChestSight.chest(state)) this.fogRaytracePositions = null;
          if (!previous.isAir()) {
              this.nonEmptyBlockCount--;
              if (previous.isRandomlyTicking()) {
-@@ -191,6 +315,11 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
+@@ -191,6 +353,11 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
      }
  
      public void recalcBlockCounts() {
@@ -150,7 +188,7 @@
          // Paper start - block counting
          // reset, then recalculate
          this.nonEmptyBlockCount = (short)0;
-@@ -267,6 +396,11 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
+@@ -267,6 +434,11 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
      }
  
      public void read(final FriendlyByteBuf buffer) {
@@ -162,7 +200,7 @@
          this.nonEmptyBlockCount = buffer.readShort();
          this.fluidCount = buffer.readShort();
          this.states.read(buffer);
-@@ -281,6 +415,7 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
+@@ -281,6 +453,7 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
      }
  
      public void readBiomes(final FriendlyByteBuf buffer) {
@@ -170,7 +208,7 @@
          PalettedContainer<Holder<Biome>> biomes = this.biomes.recreate();
          biomes.read(buffer);
          this.biomes = biomes;
-@@ -313,6 +448,7 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
+@@ -313,6 +486,7 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
  
      // CraftBukkit start
      public void setNoiseBiome(int quartX, int quartY, int quartZ, Holder<Biome> biome) {
@@ -178,7 +216,7 @@
          this.biomes.set(quartX, quartY, quartZ, biome);
      }
      // CraftBukkit end
-@@ -331,6 +467,7 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
+@@ -331,6 +505,7 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
              }
          }
  

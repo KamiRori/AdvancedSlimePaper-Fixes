@@ -1,0 +1,41 @@
+--- a/net/minecraft/world/level/pathfinder/Path.java
++++ b/net/minecraft/world/level/pathfinder/Path.java
+@@ -11,14 +11,14 @@ import net.minecraft.world.entity.Entity;
+ import net.minecraft.world.phys.Vec3;
+ import org.jspecify.annotations.Nullable;
+ 
+-public final class Path {
++public class Path {
+     public static final StreamCodec<FriendlyByteBuf, Path> STREAM_CODEC = StreamCodec.of((output, value) -> value.writeToStream(output), Path::createFromStream);
+     public final List<Node> nodes;
+     private Path.@Nullable DebugData debugData;
+     private int nextNodeIndex;
+-    private final BlockPos target;
+-    private final float distToTarget;
+-    private final boolean reached;
++    protected BlockPos target;
++    protected float distToTarget;
++    protected boolean reached;
+ 
+     public Path(final List<Node> nodes, final BlockPos target, final boolean reached) {
+         this.nodes = nodes;
+@@ -27,6 +27,19 @@ public final class Path {
+         this.reached = reached;
+     }
+ 
++    public boolean isProcessed() {
++        return true;
++    }
++
++    protected final void copyResolvedFrom(final Path other) {
++        this.nodes.clear();
++        this.nodes.addAll(other.nodes);
++        this.target = other.target;
++        this.distToTarget = other.distToTarget;
++        this.reached = other.reached;
++        this.debugData = other.debugData;
++    }
++
+     public void advance() {
+         this.nextNodeIndex++;
+     }

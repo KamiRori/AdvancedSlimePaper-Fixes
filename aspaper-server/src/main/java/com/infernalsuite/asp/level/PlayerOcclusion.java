@@ -35,6 +35,8 @@ public final class PlayerOcclusion {
 
     private final Long2ObjectOpenHashMap<Pair> pairs = new Long2ObjectOpenHashMap<>();
     private final ArrayDeque<Pair> pending = new ArrayDeque<>();
+    private final java.util.ArrayList<Pair> parallelBatch = new java.util.ArrayList<>();
+    private final java.util.concurrent.atomic.AtomicInteger atomicRays = new java.util.concurrent.atomic.AtomicInteger();
     // Hash collisions only cause extra checks. No chunk references are retained.
     private final long[] changes = new long[4096];
     private long revision;
@@ -229,9 +231,7 @@ public final class PlayerOcclusion {
         return checks < MAX_PAIRS && spent < BUDGET_NANOS;
     }
 
-    private void check(ServerLevel level, Pair pair) {
-        long bytesBefore = METRICS ? allocatedBytes() : -1;
-        long start = System.nanoTime();
+    private void checkGeometry(ServerLevel level, Pair pair) {
         pair.eye = pair.viewer.getEyePosition();
         pair.box = pair.target.getBoundingBox();
         // Reveal at the real silhouette, not at a predicted future position. Only players
@@ -252,6 +252,12 @@ public final class PlayerOcclusion {
         }
         pair.revision = revision;
         pair.checked = tick;
+    }
+
+    private void check(ServerLevel level, Pair pair) {
+        long bytesBefore = METRICS ? allocatedBytes() : -1;
+        long start = System.nanoTime();
+        checkGeometry(level, pair);
         ++checks;
         long elapsed = System.nanoTime() - start;
         spent += elapsed;
@@ -303,15 +309,42 @@ public final class PlayerOcclusion {
         spent = 0;
         long start = System.nanoTime();
         if (METRICS) peakBacklog = Math.max(peakBacklog, pending.size());
-        int count = Math.min(MAX_PAIRS, pending.size());
-        for (int i = 0; i < count; ++i) {
-            Pair pair = pending.removeFirst();
-            pair.queued = false;
-            if (pair.lastCandidate == tick - 1 && !pair.nameVisible && pair.viewer.level() == level && pair.target.level() == level
-                    && !pair.viewer.isRemoved() && !pair.target.isRemoved()) {
-                check(level, pair);
+        if (com.infernalsuite.asp.async.BomisuThreading.PARALLEL_ANTI_ESP && pending.size() >= 4) {
+            parallelBatch.clear();
+            int limit = Math.min(MAX_PAIRS * 4, pending.size());
+            for (int i = 0; i < limit; ++i) {
+                Pair pair = pending.removeFirst();
+                pair.queued = false;
+                if (pair.lastCandidate == tick - 1 && !pair.nameVisible && pair.viewer.level() == level && pair.target.level() == level
+                        && !pair.viewer.isRemoved() && !pair.target.isRemoved()) {
+                    parallelBatch.add(pair);
+                }
             }
-            if (System.nanoTime() - start >= BUDGET_NANOS) break;
+            if (!parallelBatch.isEmpty()) {
+                long gStart = System.nanoTime();
+                com.infernalsuite.asp.async.BomisuThreading.runParallel(parallelBatch.size(), 4, (from, to) -> {
+                    for (int i = from; i < to; ++i) checkGeometry(level, parallelBatch.get(i));
+                });
+                long gElapsed = System.nanoTime() - gStart;
+                checks += parallelBatch.size();
+                spent += gElapsed;
+                if (METRICS) {
+                    geometryChecks += parallelBatch.size();
+                    geometryNanos += gElapsed;
+                }
+                parallelBatch.clear();
+            }
+        } else {
+            int count = Math.min(MAX_PAIRS, pending.size());
+            for (int i = 0; i < count; ++i) {
+                Pair pair = pending.removeFirst();
+                pair.queued = false;
+                if (pair.lastCandidate == tick - 1 && !pair.nameVisible && pair.viewer.level() == level && pair.target.level() == level
+                        && !pair.viewer.isRemoved() && !pair.target.isRemoved()) {
+                    check(level, pair);
+                }
+                if (System.nanoTime() - start >= BUDGET_NANOS) break;
+            }
         }
         // The tracker stops visiting disconnected players and out-of-range/vanished pairs.
         // Sweep entries too, including hidden pairs that were never added to seenBy.
@@ -326,8 +359,9 @@ public final class PlayerOcclusion {
         tickWorkNanos = 0;
         peakBacklog = Math.max(peakBacklog, pending.size());
         if (tick % REPORT_TICKS == 0) {
+            int totalRays = rays + atomicRays.getAndSet(0);
             LogUtils.getLogger().info("Anti-ESP {} ticks={} candidates={} checks={} rays={} workMs={} avgMsPerTick={} maxMsPerTick={} geometryMs={} geometryAllocatedBytes={} cachedPairs={} backlog={} maxBacklog={}",
-                    level.dimension().identifier(), REPORT_TICKS, candidates, geometryChecks, rays, workNanos / 1e6,
+                    level.dimension().identifier(), REPORT_TICKS, candidates, geometryChecks, totalRays, workNanos / 1e6,
                     workNanos / (1e6 * REPORT_TICKS), peakWorkNanos / 1e6, geometryNanos / 1e6,
                     allocationUnavailable ? "n/a" : Long.toString(geometryBytes), pairs.size(), pending.size(), peakBacklog);
             candidates = 0;
@@ -361,7 +395,7 @@ public final class PlayerOcclusion {
     }
 
     private boolean clear(ServerLevel level, Vec3 eye, Vec3 end) {
-        if (METRICS) ++rays;
+        if (METRICS) atomicRays.incrementAndGet();
         return BlockGetter.traverseBlocks(eye, end, level, (world, pos) -> {
             BlockState state = world.getBlockStateIfLoaded(pos);
             if (state == null) return false; // No visibility grant through unknown terrain.

@@ -142,6 +142,9 @@ public class SlimeNMSBridgeImpl implements SlimeNMSBridge {
     }
 
     public SlimeWorldInstance loadInstance(SlimeWorld slimeWorld, @Nullable ResourceKey<Level> dimensionOverride) {
+        if (MinecraftServer.getServer().isIteratingOverLevels || com.infernalsuite.asp.async.world.BomisuWorldTicker.isInParallelWorldTick()) {
+            throw new IllegalStateException("Cannot load SlimeWorld while worlds are ticking");
+        }
         String worldName = slimeWorld.getName();
 
         if (Bukkit.getWorld(worldName) != null) {

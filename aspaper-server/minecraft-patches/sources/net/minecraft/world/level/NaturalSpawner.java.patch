@@ -27,7 +27,41 @@
      private static final Logger LOGGER = LogUtils.getLogger();
      private static final int MIN_SPAWN_DISTANCE = 24;
      public static final int SPAWN_DISTANCE_CHUNK = 8;
-@@ -139,7 +159,8 @@ public final class NaturalSpawner {
+@@ -78,8 +98,19 @@ public final class NaturalSpawner {
+         final int spawnableChunkCount,
+         final Iterable<Entity> entities,
+         final NaturalSpawner.ChunkGetter chunkGetter,
+-        final LocalMobCapCalculator localMobCapCalculator,
++        final @Nullable LocalMobCapCalculator localMobCapCalculator,
+         final boolean countMobs
++    ) {
++        return createState(spawnableChunkCount, entities, chunkGetter, localMobCapCalculator, countMobs, null);
++    }
++
++    public static NaturalSpawner.SpawnState createState(
++        final int spawnableChunkCount,
++        final Iterable<Entity> entities,
++        final NaturalSpawner.ChunkGetter chunkGetter,
++        final @Nullable LocalMobCapCalculator localMobCapCalculator,
++        final boolean countMobs,
++        final java.util.function.@Nullable BiConsumer<Entity, LevelChunk> perPlayerMobConsumer
+     ) {
+         // Paper end - Optional per player mob spawns
+         PotentialCalculator spawnPotential = new PotentialCalculator();
+@@ -110,7 +141,11 @@ public final class NaturalSpawner {
+                         mobCounts.addTo(category, 1);
+                         // Paper start - Optional per player mob spawns
+                         if (countMobs) {
+-                            ((ServerLevel) chunk.getLevel()).getChunkSource().chunkMap.updatePlayerMobTypeMap(entity);
++                            if (perPlayerMobConsumer != null) {
++                                perPlayerMobConsumer.accept(entity, chunk);
++                            } else {
++                                ((ServerLevel) chunk.getLevel()).getChunkSource().chunkMap.updatePlayerMobTypeMap(entity);
++                            }
+                         }
+                         // Paper end - Optional per player mob spawns
+                     });
+@@ -139,7 +174,8 @@ public final class NaturalSpawner {
              int limit = mobCategory.getMaxInstancesPerChunk();
              org.bukkit.entity.SpawnCategory spawnCategory = org.bukkit.craftbukkit.util.CraftSpawnCategory.toBukkit(mobCategory);
              if (org.bukkit.craftbukkit.util.CraftSpawnCategory.isValidForLimits(spawnCategory)) {
@@ -37,7 +71,7 @@
                  limit = level.getWorld().getSpawnLimit(spawnCategory);
              }
  
-@@ -182,6 +203,7 @@ public final class NaturalSpawner {
+@@ -182,6 +218,7 @@ public final class NaturalSpawner {
                      final net.minecraft.server.level.ServerPlayer[] backingSet = inRange.getRawDataUnchecked();
                      for (int k = 0, len = inRange.size(); k < len; k++) {
                          minDiff = Math.min(limit - level.getChunkSource().chunkMap.getMobCountNear(backingSet[k], mobCategory), minDiff);
@@ -45,3 +79,44 @@
                      }
                  }
  
+@@ -286,7 +323,7 @@ public final class NaturalSpawner {
+                     pos.set(x, yStart, z);
+                     double xx = x + 0.5;
+                     double zz = z + 0.5;
+-                    Player nearestPlayer = level.getNearestPlayer(xx, yStart, zz, -1.0, false);
++                    Player nearestPlayer = findNearestPlayerForSpawn(level, xx, yStart, zz);
+                     if (nearestPlayer != null) {
+                         double nearestPlayerDistanceSqr = nearestPlayer.distanceToSqr(xx, yStart, zz);
+                         if (level.isLoadedAndInBounds(pos) && isRightDistanceToPlayerAndSpawnPoint(level, chunk, pos, nearestPlayerDistanceSqr)) { // Paper - don't load chunks for mob spawn
+@@ -355,6 +392,31 @@ public final class NaturalSpawner {
+         }
+     }
+ 
++    private static @Nullable Player findNearestPlayerForSpawn(final ServerLevel level, final double x, final double y, final double z) {
++        final ca.spottedleaf.moonrise.common.list.ReferenceList<net.minecraft.server.level.ServerPlayer> inRange =
++            level.moonrise$getNearbyPlayers().getPlayersByBlock(Mth.floor(x), Mth.floor(z), ca.spottedleaf.moonrise.common.misc.NearbyPlayers.NearbyMapType.SPAWN_RANGE);
++        if (inRange != null) {
++            final net.minecraft.server.level.ServerPlayer[] raw = inRange.getRawDataUnchecked();
++            net.minecraft.server.level.ServerPlayer best = null;
++            double bestDistSqr = Double.MAX_VALUE;
++            for (int i = 0, len = inRange.size(); i < len; i++) {
++                final net.minecraft.server.level.ServerPlayer p = raw[i];
++                if (!p.isSpectator()) {
++                    final double distSqr = p.distanceToSqr(x, y, z);
++                    if (distSqr < bestDistSqr) {
++                        bestDistSqr = distSqr;
++                        best = p;
++                    }
++                }
++            }
++            // Any player outside SPAWN_RANGE (8 chunks) is strictly > 7*16 = 112 blocks away
++            if (best != null && bestDistSqr <= 12544.0) {
++                return best;
++            }
++        }
++        return level.getNearestPlayer(x, y, z, -1.0, false);
++    }
++
+     private static boolean isRightDistanceToPlayerAndSpawnPoint(
+         final ServerLevel level, final ChunkAccess chunk, final BlockPos.MutableBlockPos pos, final double nearestPlayerDistanceSqr
+     ) {

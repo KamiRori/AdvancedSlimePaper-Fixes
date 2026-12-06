@@ -1,6 +1,46 @@
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
-@@ -5065,11 +5065,11 @@ public abstract class Entity
+@@ -3583,6 +3583,21 @@ public abstract class Entity
+             this.processPortalCooldown();
+             if (this.portalProcess != null) {
+                 if (this.portalProcess.processPortalTeleportation(level, this, this.canUsePortal(false))) {
++                    if (com.infernalsuite.asp.async.world.BomisuWorldTicker.isInParallelWorldTick()) {
++                        this.setPortalCooldown();
++                        final PortalProcessor deferredProcess = this.portalProcess;
++                        com.infernalsuite.asp.async.world.BomisuWorldTicker.deferPostWorldTick(() -> {
++                            if (this.isRemoved() || !(this.level() instanceof ServerLevel currentLevel)) return;
++                            TeleportTransition teleportTransition = deferredProcess.getPortalDestination(currentLevel, this);
++                            if (teleportTransition != null) {
++                                ServerLevel newLevel = teleportTransition.newLevel();
++                                if (currentLevel.isAllowedToEnterPortal(newLevel) && (newLevel.dimension() == currentLevel.dimension() || this.canTeleport(currentLevel, newLevel))) {
++                                    this.teleport(teleportTransition);
++                                }
++                            }
++                        });
++                        return;
++                    }
+                     ProfilerFiller profiler = Profiler.get();
+                     profiler.push("portal");
+                     this.setPortalCooldown();
+@@ -4088,6 +4103,17 @@ public abstract class Entity
+     }
+ 
+     public @Nullable Entity teleport(TeleportTransition transition) { // Paper - remove param final
++        // Bomisu start - defer cross-world entity teleports during parallel world tick
++        if (transition.newLevel() != this.level() && com.infernalsuite.asp.async.world.BomisuWorldTicker.isCrossWorldAccess(transition.newLevel())) {
++            final TeleportTransition deferred = transition;
++            com.infernalsuite.asp.async.world.BomisuWorldTicker.deferPostWorldTick(() -> {
++                if (this.isAlive() && this.valid && !this.isRemoved()) {
++                    this.teleport(deferred);
++                }
++            });
++            return null;
++        }
++        // Bomisu end
+         // Paper start - Fix item duplication and teleport issues
+         if ((!this.isAlive() || !this.valid) && (transition.newLevel() != this.level)) {
+             LOGGER.warn("Illegal Entity Teleport {} to {}:{}", this, transition.newLevel(), transition.position(), new Throwable());
+@@ -5065,11 +5091,11 @@ public abstract class Entity
              this.levelCallback.onMove();
              if (!this.firstTick && this.level instanceof ServerLevel serverLevel && !this.isRemoved()) {
                  if (this instanceof WaypointTransmitter waypoint && waypoint.isTransmittingWaypoint()) {

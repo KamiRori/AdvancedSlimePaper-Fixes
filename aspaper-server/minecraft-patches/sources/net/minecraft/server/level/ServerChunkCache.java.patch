@@ -1,7 +1,10 @@
 --- a/net/minecraft/server/level/ServerChunkCache.java
 +++ b/net/minecraft/server/level/ServerChunkCache.java
-@@ -77,6 +77,8 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+@@ -75,8 +75,11 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+     private final Set<ChunkHolder> chunkHoldersToBroadcast = new ReferenceOpenHashSet<>();
+     @VisibleForDebug
      private NaturalSpawner.@Nullable SpawnState lastSpawnState;
++    private final com.infernalsuite.asp.async.spawning.AsyncMobSpawning asyncMobSpawning = new com.infernalsuite.asp.async.spawning.AsyncMobSpawning();
      // Paper start
      public final ca.spottedleaf.concurrentutil.map.concurrent.longs.ConcurrentChainedLong2ReferenceHashTable<net.minecraft.world.level.chunk.LevelChunk> fullChunks = new ca.spottedleaf.concurrentutil.map.concurrent.longs.ConcurrentChainedLong2ReferenceHashTable<>();
 +    public final com.infernalsuite.asp.level.DecoyView.Cache fogGeometry = new com.infernalsuite.asp.level.DecoyView.Cache();
@@ -9,7 +12,7 @@
      public int getFullChunksCount() {
          return this.fullChunks.size();
      }
-@@ -87,6 +89,12 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+@@ -87,6 +90,12 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
      @Override
      public final void moonrise$setFullChunk(final int chunkX, final int chunkZ, final LevelChunk chunk) {
          final long key = ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkKey(chunkX, chunkZ);
@@ -22,7 +25,18 @@
          if (chunk == null) {
              this.fullChunks.remove(key);
          } else {
-@@ -588,8 +596,10 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+@@ -537,7 +546,9 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+         int chunkCount = this.distanceManager.getNaturalSpawnChunkCount();
+         // Paper start - Optional per player mob spawns
+         NaturalSpawner.SpawnState spawnCookie;
+-        if ((this.spawnFriendlies || this.spawnEnemies) && this.level.paperConfig().entities.spawning.perPlayerMobSpawns) { // don't count mobs when animals and monsters are disabled
++        if (com.infernalsuite.asp.async.BomisuThreading.ASYNC_MOB_SPAWNING && this.level.paperConfig().entities.spawning.perPlayerMobSpawns) {
++            spawnCookie = this.asyncMobSpawning.tickAndSchedule(this.level, chunkCount, this.spawnFriendlies, this.spawnEnemies, this::getFullChunk);
++        } else if ((this.spawnFriendlies || this.spawnEnemies) && this.level.paperConfig().entities.spawning.perPlayerMobSpawns) { // don't count mobs when animals and monsters are disabled
+             // re-set mob counts
+             for (ServerPlayer player : this.level.players()) {
+                 // Paper start - per player mob spawning backoff
+@@ -588,8 +599,10 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
              // Paper end - chunk tick iteration optimisation
              profiler.popPush("tickSpawningChunks");
  
@@ -34,7 +48,7 @@
              }
          } finally {
              spawningChunks.clear();
-@@ -715,7 +725,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+@@ -715,7 +728,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
          if (!player.isRemoved()) {
              this.chunkMap.move(player);
              if (player.isReceivingWaypoints()) {

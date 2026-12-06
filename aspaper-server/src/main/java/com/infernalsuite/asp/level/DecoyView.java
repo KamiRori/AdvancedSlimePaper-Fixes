@@ -121,8 +121,15 @@ public final class DecoyView {
     }
 
     void tick(ServerPlayer viewer) {
-        if (viewer.level().dimension() != Level.OVERWORLD || mainSent.isEmpty()) return;
+        prepareTick(viewer);
+        computeTick(viewer);
+        finishTick(viewer);
+    }
+
+    void prepareTick(ServerPlayer viewer) {
+        if (viewer.level().dimension() != Level.OVERWORLD) return;
         updateEye(viewer);
+        if (mainSent.isEmpty()) return;
         // Opening a wall invalidates its proof immediately, even for a stationary viewer.
         // Retry failed proofs less frequently (e.g. after a wall closes or chunks finish loading).
         if (((viewer.tickCount + viewer.getId()) & 63) == 0) {
@@ -134,35 +141,47 @@ public final class DecoyView {
             evaluation.columns.clear();
             refresh = true;
         }
+    }
+
+    /** Safe to execute in a world-frozen parallel barrier; touches only this viewer's DecoyView and synchronized Geometry cache. */
+    void computeTick(ServerPlayer viewer) {
+        if (viewer.level().dimension() != Level.OVERWORLD || mainSent.isEmpty() || !refresh) return;
         var loader = viewer.moonrise$getChunkLoader();
         if (loader == null) return;
-        if (refresh) {
-            refresh = false;
-            withdrawals.clear();
-            var sentRaw = loader.getSentChunksRaw();
-            var it = Long2ObjectMaps.fastIterator(mainSent);
-            while (it.hasNext()) {
-                var entry = it.next();
-                long key = entry.getLongKey();
-                if (!sentRaw.contains(key)) {
-                    it.remove();
-                    sent.remove(key);
-                    continue;
-                }
-                int x = ChunkPos.getX(key), z = ChunkPos.getZ(key);
-                var previous = entry.getValue();
-                var next = evaluation.column(x, z);
-                if (previous.same(next)) continue;
-                if (previous.needsWithdrawal(next)) {
-                    withdrawals.add(key);
-                } else {
-                    promotions.add(key);
-                }
+        refresh = false;
+        withdrawals.clear();
+        var sentRaw = loader.getSentChunksRaw();
+        var it = Long2ObjectMaps.fastIterator(mainSent);
+        while (it.hasNext()) {
+            var entry = it.next();
+            long key = entry.getLongKey();
+            if (!sentRaw.contains(key)) {
+                it.remove();
+                sent.remove(key);
+                continue;
             }
+            int x = ChunkPos.getX(key), z = ChunkPos.getZ(key);
+            var previous = entry.getValue();
+            var next = evaluation.column(x, z);
+            if (previous.same(next)) continue;
+            if (previous.needsWithdrawal(next)) {
+                withdrawals.add(key);
+            } else {
+                promotions.add(key);
+            }
+        }
+    }
+
+    void finishTick(ServerPlayer viewer) {
+        if (viewer.level().dimension() != Level.OVERWORLD) return;
+        var loader = viewer.moonrise$getChunkLoader();
+        if (loader == null) return;
+        if (!withdrawals.isEmpty()) {
             for (int i = 0, size = withdrawals.size(); i < size; i++) {
                 long key = withdrawals.getLong(i);
                 resend(viewer, ChunkPos.getX(key), ChunkPos.getZ(key));
             }
+            withdrawals.clear();
         }
         // Previously sent real terrain is safe. Pace only optional additions; never defer a withdrawal.
         int players = viewer.level().players().size();
@@ -265,7 +284,7 @@ public final class DecoyView {
             chunksLoaded++;
         }
 
-        private Geometry get(ServerPlayer viewer, Vec3 eye) {
+        private synchronized Geometry get(ServerPlayer viewer, Vec3 eye) {
             ServerLevel level = viewer.level();
             int high = (level.getSeaLevel() + 47) & ~15;
             int width = eye.y >= high ? 64 : 8, height = eye.y >= high ? 16 : 8;
@@ -314,7 +333,7 @@ public final class DecoyView {
             return eyeCell;
         }
 
-        boolean hidesBox(net.minecraft.core.BlockPos pos) {
+        synchronized boolean hidesBox(net.minecraft.core.BlockPos pos) {
             long key = pos.asLong();
             byte cached = chestBoxes.get(key);
             if (cached == 0) {
@@ -345,7 +364,7 @@ public final class DecoyView {
             if (removed) generation++;
         }
 
-        private boolean hiddenTile(int cx, int sy, int cz) {
+        private synchronized boolean hiddenTile(int cx, int sy, int cz) {
             // Share one proof between eight sections, including beyond a chunk boundary.
             int x = cx >> 1, y = sy >> 1, z = cz >> 1;
             long key = SectionPos.asLong(x, y, z);

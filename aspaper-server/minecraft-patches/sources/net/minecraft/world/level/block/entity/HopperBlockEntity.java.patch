@@ -1,0 +1,63 @@
+--- a/net/minecraft/world/level/block/entity/HopperBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
+@@ -219,11 +219,12 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+ 
+     // Paper start - Perf: Optimize Hoppers
+     public static boolean skipHopperEvents;
+-    private static boolean skipPullModeEventFire;
+-    private static boolean skipPushModeEventFire;
++    private static final ThreadLocal<Boolean> SKIP_PULL_MODE_EVENT_FIRE = ThreadLocal.withInitial(() -> Boolean.FALSE);
++    private static final ThreadLocal<Boolean> SKIP_PUSH_MODE_EVENT_FIRE = ThreadLocal.withInitial(() -> Boolean.FALSE);
+ 
+     private static boolean hopperPush(final Level level, final Container destination, final Direction direction, final HopperBlockEntity hopper) {
+-        skipPushModeEventFire = skipHopperEvents;
++        final boolean levelSkip = level instanceof net.minecraft.server.level.ServerLevel sl ? sl.skipHopperEvents : skipHopperEvents;
++        SKIP_PUSH_MODE_EVENT_FIRE.set(levelSkip);
+         boolean foundItem = false;
+         for (int i = 0; i < hopper.getContainerSize(); ++i) {
+             final ItemStack item = hopper.getItem(i);
+@@ -238,7 +239,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+ 
+                 // We only need to fire the event once to give protection plugins a chance to cancel this event
+                 // Because nothing uses getItem, every event call should end up the same result.
+-                if (!skipPushModeEventFire) {
++                if (!SKIP_PUSH_MODE_EVENT_FIRE.get()) {
+                     movedItem = callPushMoveEvent(destination, movedItem, hopper);
+                     if (movedItem == null) { // cancelled
+                         origItemStack.setCount(originalItemCount);
+@@ -274,7 +275,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+         container.setChanged(); // original logic always marks source inv as changed even if no move happens.
+         movedItem.setCount(movedItemCount);
+ 
+-        if (!skipPullModeEventFire) {
++        if (!SKIP_PULL_MODE_EVENT_FIRE.get()) {
+             movedItem = callPullMoveEvent(hopper, container, movedItem);
+             if (movedItem == null) { // cancelled
+                 origItemStack.setCount(originalItemCount);
+@@ -320,7 +321,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+         );
+         final boolean result = event.callEvent();
+         if (!event.calledGetItem && !event.calledSetItem) {
+-            skipPushModeEventFire = true;
++            SKIP_PUSH_MODE_EVENT_FIRE.set(Boolean.TRUE);
+         }
+         if (!result) {
+             applyCooldown(hopper);
+@@ -343,7 +344,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+         final io.papermc.paper.event.inventory.PaperInventoryMoveItemEvent event = new io.papermc.paper.event.inventory.PaperInventoryMoveItemEvent(sourceInventory, org.bukkit.craftbukkit.inventory.CraftItemStack.asCraftMirror(itemstack), destination, false);
+         final boolean result = event.callEvent();
+         if (!event.calledGetItem && !event.calledSetItem) {
+-            skipPullModeEventFire = true;
++            SKIP_PULL_MODE_EVENT_FIRE.set(Boolean.TRUE);
+         }
+         if (!result) {
+             applyCooldown(hopper);
+@@ -481,7 +482,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+         Container container = getSourceContainer(level, hopper, blockPos, blockState);
+         if (container != null) {
+             Direction direction = Direction.DOWN;
+-            skipPullModeEventFire = skipHopperEvents; // Paper - Perf: Optimize Hoppers
++            SKIP_PULL_MODE_EVENT_FIRE.set(level instanceof net.minecraft.server.level.ServerLevel sl ? sl.skipHopperEvents : skipHopperEvents); // Paper - Perf: Optimize Hoppers
+ 
+             for (int slot : getSlots(container, direction)) {
+                 if (tryTakeInItemFromSlot(hopper, container, slot, direction, level)) { // Spigot

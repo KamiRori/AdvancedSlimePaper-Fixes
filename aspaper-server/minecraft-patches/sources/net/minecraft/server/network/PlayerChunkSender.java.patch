@@ -1,12 +1,13 @@
 --- a/net/minecraft/server/network/PlayerChunkSender.java
 +++ b/net/minecraft/server/network/PlayerChunkSender.java
-@@ -81,7 +81,8 @@ public class PlayerChunkSender {
+@@ -81,7 +81,9 @@ public class PlayerChunkSender {
      public static void sendChunk(final ServerGamePacketListenerImpl connection, final ServerLevel level, final LevelChunk chunk) { // Paper - rewrite chunk system - public
          // Paper start - Anti-Xray
          final boolean shouldModify = level.chunkPacketBlockController.shouldModify(connection.player, chunk);
 -        connection.send(new ClientboundLevelChunkWithLightPacket(chunk, level.getLightEngine(), null, null, shouldModify));
 +        connection.send(new ClientboundLevelChunkWithLightPacket(chunk, level.getLightEngine(), null, null, shouldModify,
-+                com.infernalsuite.asp.level.StorageFog.ENABLED ? connection.player : null));
++                com.infernalsuite.asp.level.StorageFog.ENABLED ? connection.player : null,
++                com.infernalsuite.asp.async.BomisuThreading.ASYNC_CHUNK_SEND));
          // Paper end - Anti-Xray
          // Paper start - PlayerChunkLoadEvent
          if (io.papermc.paper.event.packet.PlayerChunkLoadEvent.getHandlerList().getRegisteredListeners().length > 0) {

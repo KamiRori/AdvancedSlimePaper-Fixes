@@ -115,8 +115,8 @@ public final class ChestSight {
         return (pos.getY() & 15) << 8 | (pos.getZ() & 15) << 4 | (pos.getX() & 15);
     }
 
-    static boolean chest(BlockState state) {
-        return state.getBlock() instanceof AbstractChestBlock;
+    public static boolean chest(BlockState state) {
+        return BomisuAntiEspConfig.isRaytraced(state);
     }
 
     public static boolean allows(Map<Long, BitSet> cells, BlockPos pos, BlockState state) {
@@ -150,18 +150,39 @@ public final class ChestSight {
         refresh.remove(key);
     }
 
+    void resetForConfigReload(ServerPlayer viewer) {
+        columns.clear();
+        queue.clear();
+        refresh.clear();
+        cells = Map.of();
+        changed = false;
+        allClean = false;
+        ++revision;
+        var loader = viewer.moonrise$getChunkLoader();
+        if (loader == null) return;
+        var sentRaw = loader.getSentChunksRaw();
+        var iter = sentRaw.iterator();
+        while (iter.hasNext()) {
+            long key = iter.nextLong();
+            var chunk = viewer.level().getChunkSource().getChunkAtIfLoadedImmediately(ChunkPos.getX(key), ChunkPos.getZ(key));
+            if (chunk != null) {
+                viewer.connection.send(StorageFog.packet(viewer, chunk));
+            }
+        }
+    }
+
     public void prepare(ServerPlayer viewer, LevelChunk chunk) {
         if (!viewer.level().getServer().isSameThread()) return;
         long key = chunk.getPos().pack();
         if (!columns.containsKey(key)) {
-            boolean hasChest = false;
-            for (var be : chunk.getBlockEntities().values()) {
-                if (chest(be.getBlockState())) {
-                    hasChest = true;
+            boolean hasRaytraced = false;
+            for (var section : chunk.getSections()) {
+                if (section.fogRaytracePositions().length > 0) {
+                    hasRaytraced = true;
                     break;
                 }
             }
-            if (hasChest) track(key);
+            if (hasRaytraced) track(key);
         }
         var column = columns.get(key);
         if (column != null && column.needsScan(viewer.getEyePosition(), revision, viewer.tickCount)) {
@@ -172,6 +193,12 @@ public final class ChestSight {
     }
 
     void tick(ServerPlayer viewer) {
+        computeTick(viewer);
+        flushRefresh(viewer);
+    }
+
+    /** Safe to execute in a world-frozen parallel barrier; each viewer owns its own ChestSight instance. */
+    void computeTick(ServerPlayer viewer) {
         var loader = viewer.moonrise$getChunkLoader();
         if (loader == null) return;
         int currentTick = viewer.tickCount;
@@ -203,6 +230,16 @@ public final class ChestSight {
             queue.add(key);
         }
         publish();
+        if (refresh.isEmpty() && !columns.isEmpty() && columns.size() <= 48) {
+            updateCleanSummary(eye, currentTick);
+        }
+    }
+
+    void flushRefresh(ServerPlayer viewer) {
+        if (refresh.isEmpty()) return;
+        var loader = viewer.moonrise$getChunkLoader();
+        if (loader == null) return;
+        var sentRaw = loader.getSentChunksRaw();
         for (int i = 0; i < 4 && !refresh.isEmpty(); i++) {
             long key = refresh.removeFirst();
             if (!sentRaw.contains(key)) continue;
@@ -210,7 +247,7 @@ public final class ChestSight {
             if (chunk != null) viewer.connection.send(StorageFog.packet(viewer, chunk));
         }
         if (refresh.isEmpty() && !columns.isEmpty() && columns.size() <= 48) {
-            updateCleanSummary(eye, currentTick);
+            updateCleanSummary(viewer.getEyePosition(), viewer.tickCount);
         }
     }
 
@@ -270,66 +307,80 @@ public final class ChestSight {
         exposed.clear();
         boolean found = false, allProven = true, usedSky = false;
         DecoyView.Geometry usedDecoy = null;
-        for (var entry : chunk.getBlockEntities().entrySet()) {
-            BlockState state = entry.getValue().getBlockState();
-            if (!chest(state)) continue;
-            found = true;
-            BlockPos pos = entry.getKey();
-            if (StorageFog.near(center, chunk.getPos().x(), pos.getY() >> 4, chunk.getPos().z())) continue;
-            if (viewer.decoyView.hidesChest(viewer, pos)) {
-                usedDecoy = viewer.decoyView.currentGeometry(viewer);
-                continue;
-            }
-            long packed = pos.asLong();
-            boolean underground = StorageFog.deep(viewer.level(), Math.min(viewer.getBlockY(), pos.getY()) >> 4);
-            boolean isDouble = state.getBlock() instanceof ChestBlock && state.getValue(ChestBlock.TYPE) != ChestType.SINGLE;
-            if (!underground && column.skyVisible.get(packed) == state && !isDouble) {
-                exposed.add(packed);
-                usedSky = true;
-                continue;
-            }
-            if (underground && viewer.decoyView.hidesBox(viewer, pos)) {
-                usedDecoy = viewer.decoyView.currentGeometry(viewer);
-                continue;
-            }
-            boolean sealed = true;
-            for (var face : FACES) {
-                var adjacent = viewer.level().getBlockStateIfLoaded(pos.relative(face));
-                if (adjacent != null && !adjacent.isSolidRender()) {
-                    sealed = false;
-                    break;
-                }
-            }
-            if (sealed) continue;
-            var box = state.getShape(viewer.level(), pos).bounds().deflate(0.002).move(pos);
-            boolean visible = !underground && column.skyVisible.get(packed) == state;
-            if (!visible && !underground && openSky(viewer, pos, box, column.skyEyes, column)) {
-                column.skyVisible.put(packed, state);
-                visible = true;
-            }
-            if (visible) {
-                exposed.add(packed);
-                usedSky = true;
-            } else {
-                if (!underground && viewer.decoyView.hidesBox(viewer, pos)) {
+        int chunkX = chunk.getPos().x(), chunkZ = chunk.getPos().z();
+        int baseX = chunkX << 4, baseZ = chunkZ << 4;
+        int minSectionY = chunk.getMinSectionY();
+        var sections = chunk.getSections();
+        for (int sIdx = 0; sIdx < sections.length; sIdx++) {
+            var section = sections[sIdx];
+            short[] positions = section.fogRaytracePositions();
+            if (positions.length == 0) continue;
+            int sy = minSectionY + sIdx;
+            int baseY = sy << 4;
+            boolean nearSection = StorageFog.near(center, chunkX, sy, chunkZ);
+            for (int pIdx = 0; pIdx < positions.length; pIdx++) {
+                int local = positions[pIdx];
+                int lx = local & 15, ly = local >> 8, lz = (local >> 4) & 15;
+                BlockState state = section.getBlockState(lx, ly, lz);
+                if (!chest(state)) continue;
+                found = true;
+                if (nearSection) continue;
+                BlockPos pos = new BlockPos(baseX + lx, baseY + ly, baseZ + lz);
+                if (viewer.decoyView.hidesChest(viewer, pos)) {
                     usedDecoy = viewer.decoyView.currentGeometry(viewer);
                     continue;
                 }
-                allProven = false;
-                visible = trace(viewer, pos, box.getCenter(), eye, center, underground, exposed);
-            }
-            for (int i = 0; i < 8 && (!visible || underground); ++i) {
-                Vec3 corner = new Vec3((i & 1) == 0 ? box.minX : box.maxX, (i & 2) == 0 ? box.minY : box.maxY,
-                    (i & 4) == 0 ? box.minZ : box.maxZ);
-                visible |= trace(viewer, pos, corner, eye, center, underground, exposed);
-            }
-            if (visible && isDouble) {
-                allProven = false;
-                var direction = ChestBlock.getConnectedDirection(state);
-                var mate = pos.relative(direction);
-                var other = viewer.level().getBlockStateIfLoaded(mate);
-                if (other != null && other.is(state.getBlock()) && other.getValue(ChestBlock.TYPE) != ChestType.SINGLE
-                        && ChestBlock.getConnectedDirection(other) == direction.getOpposite()) exposed.add(mate.asLong());
+                long packed = pos.asLong();
+                boolean underground = StorageFog.deep(viewer.level(), Math.min(viewer.getBlockY(), pos.getY()) >> 4);
+                boolean isDouble = state.getBlock() instanceof ChestBlock && state.getValue(ChestBlock.TYPE) != ChestType.SINGLE;
+                if (!underground && column.skyVisible.get(packed) == state && !isDouble) {
+                    exposed.add(packed);
+                    usedSky = true;
+                    continue;
+                }
+                if (underground && viewer.decoyView.hidesBox(viewer, pos)) {
+                    usedDecoy = viewer.decoyView.currentGeometry(viewer);
+                    continue;
+                }
+                boolean sealed = true;
+                for (var face : FACES) {
+                    var adjacent = viewer.level().getBlockStateIfLoaded(pos.relative(face));
+                    if (adjacent != null && !adjacent.isSolidRender()) {
+                        sealed = false;
+                        break;
+                    }
+                }
+                if (sealed) continue;
+                var box = state.getShape(viewer.level(), pos).bounds().deflate(0.002).move(pos);
+                boolean visible = !underground && column.skyVisible.get(packed) == state;
+                if (!visible && !underground && openSky(viewer, pos, box, column.skyEyes, column)) {
+                    column.skyVisible.put(packed, state);
+                    visible = true;
+                }
+                if (visible) {
+                    exposed.add(packed);
+                    usedSky = true;
+                } else {
+                    if (!underground && viewer.decoyView.hidesBox(viewer, pos)) {
+                        usedDecoy = viewer.decoyView.currentGeometry(viewer);
+                        continue;
+                    }
+                    allProven = false;
+                    visible = trace(viewer, pos, box.getCenter(), eye, center, underground, exposed);
+                }
+                for (int i = 0; i < 8 && (!visible || underground); ++i) {
+                    Vec3 corner = new Vec3((i & 1) == 0 ? box.minX : box.maxX, (i & 2) == 0 ? box.minY : box.maxY,
+                        (i & 4) == 0 ? box.minZ : box.maxZ);
+                    visible |= trace(viewer, pos, corner, eye, center, underground, exposed);
+                }
+                if (visible && isDouble) {
+                    allProven = false;
+                    var direction = ChestBlock.getConnectedDirection(state);
+                    var mate = pos.relative(direction);
+                    var other = viewer.level().getBlockStateIfLoaded(mate);
+                    if (other != null && other.is(state.getBlock()) && other.getValue(ChestBlock.TYPE) != ChestType.SINGLE
+                            && ChestBlock.getConnectedDirection(other) == direction.getOpposite()) exposed.add(mate.asLong());
+                }
             }
         }
         column.eye = eye;
