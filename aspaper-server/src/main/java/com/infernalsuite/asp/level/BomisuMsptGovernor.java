@@ -34,9 +34,11 @@ public final class BomisuMsptGovernor {
     private static volatile double emaFastMs = 0.0;
     private static volatile double emaSlowMs = 0.0;
     private static volatile double lastTickMs = 0.0;
+    private static int warmupTicks = 0;
     private static int consecutiveHighTicks = 0;
     private static int consecutiveCalmTicks = 0;
     private static boolean initialized = false;
+    private static final int WARMUP_TICKS = 100; // ignore first 5s of JIT/worldgen startup spikes
 
     private BomisuMsptGovernor() {}
 
@@ -108,15 +110,21 @@ public final class BomisuMsptGovernor {
     public static void recordTick(double tickMs) {
         if (!Double.isFinite(tickMs) || tickMs < 0.0) return;
         // Clamp extreme startup/GC pause outliers so EMA recovers cleanly
-        double clamped = Math.min(tickMs, 250.0);
+        double clamped = Math.min(tickMs, 150.0);
         lastTickMs = clamped;
-        if (!initialized) {
-            emaFastMs = clamped;
-            emaSlowMs = clamped;
-            initialized = true;
+        if (warmupTicks < WARMUP_TICKS) {
+            warmupTicks++;
+            if (!initialized) {
+                emaFastMs = clamped;
+                emaSlowMs = clamped;
+                initialized = true;
+            } else {
+                emaFastMs = emaFastMs * 0.75 + clamped * 0.25;
+                emaSlowMs = emaSlowMs * 0.90 + clamped * 0.10;
+            }
             return;
         }
-        emaFastMs = emaFastMs * 0.65 + clamped * 0.35;
+        emaFastMs = emaFastMs * 0.75 + clamped * 0.25;
         emaSlowMs = emaSlowMs * 0.90 + clamped * 0.10;
 
         if (manualOverride >= 0 || !BomisuAntiEspConfig.governorEnabled()) {
@@ -124,9 +132,9 @@ public final class BomisuMsptGovernor {
         }
 
         BomisuAntiEspConfig.Snapshot cfg = BomisuAntiEspConfig.get();
-        double spikeJump = clamped - emaSlowMs;
-        boolean suddenSpike = spikeJump >= cfg.govSpikeJumpMs && clamped >= cfg.govRaytraceOffMs;
-        double metric = Math.max(emaFastMs, clamped * 0.90);
+        // Use smoothed fast EMA (~4-tick window) so a single isolated GC tick never jumps straight to EMERGENCY_OFF.
+        double metric = emaFastMs;
+        boolean suddenSpike = (clamped - emaSlowMs) >= cfg.govSpikeJumpMs && clamped >= cfg.govRaytraceOffMs && emaFastMs >= cfg.govRaytraceOffMs * 0.80;
 
         int desired;
         if (metric >= cfg.govEmergencyOffMs) {
@@ -145,11 +153,14 @@ public final class BomisuMsptGovernor {
         if (desired > curr) {
             consecutiveCalmTicks = 0;
             consecutiveHighTicks++;
-            // Escalate immediately on sudden spike or severe overshoot, or after 2 consecutive high ticks
-            if (suddenSpike || clamped >= thresholdFor(cfg, desired) + 8.0 || consecutiveHighTicks >= 2) {
-                currentLevel = desired;
+            // Step up strictly one level at a time (0 -> 1 -> 2 -> 3 -> 4) so raytracing drops first,
+            // then masking sheds progressively under sustained high MSPT.
+            int requiredTicks = (curr == LEVEL_NORMAL && suddenSpike) ? 2 : 3;
+            if (consecutiveHighTicks >= requiredTicks) {
+                int next = curr + 1;
+                currentLevel = next;
                 consecutiveHighTicks = 0;
-                onLevelTransition(curr, desired, String.format("tick=%.1fms fast=%.1fms slow=%.1fms", clamped, emaFastMs, emaSlowMs));
+                onLevelTransition(curr, next, String.format("tick=%.1fms fast=%.1fms slow=%.1fms", clamped, emaFastMs, emaSlowMs));
             }
         } else {
             consecutiveHighTicks = 0;
