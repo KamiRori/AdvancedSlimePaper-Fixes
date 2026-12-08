@@ -391,7 +391,7 @@ public final class ChestSight {
         if (found && allProven) {
             AABB region = null;
             if (usedSky) region = column.skyEyes;
-            if (usedDecoy != null) region = region == null ? usedDecoy.eyeCell() : region.intersect(usedDecoy.eyeCell());
+            if (usedDecoy != null) region = region == null ? usedDecoy.holdCell() : region.intersect(usedDecoy.holdCell());
             column.validEyes = region != null ? region : column.skyEyes;
         } else {
             column.validEyes = null;

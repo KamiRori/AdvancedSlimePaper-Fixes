@@ -43,15 +43,16 @@
          if (containsInvalidValues(packet.getX(0.0), packet.getY(0.0), packet.getZ(0.0), packet.getYRot(0.0F), packet.getXRot(0.0F))) {
              this.disconnect(Component.translatable("multiplayer.disconnect.invalid_player_movement"), org.bukkit.event.player.PlayerKickEvent.Cause.INVALID_PLAYER_MOVEMENT); // Paper - kick event cause
          } else {
-@@ -1924,6 +1953,7 @@ public class ServerGamePacketListenerImpl
+@@ -1924,6 +1953,8 @@ public class ServerGamePacketListenerImpl
          this.player.teleportSetPosition(destination, relatives);
++        if (com.infernalsuite.asp.level.StorageFog.ENABLED) com.infernalsuite.asp.level.StorageFog.onTeleport(this.player);
          this.awaitingPositionFromClient = this.player.position();
          // CraftBukkit start - update last location
 +        if (CHECK_FREECAM) this.resetCameraChecks();
          this.lastPosX = this.awaitingPositionFromClient.x;
          this.lastPosY = this.awaitingPositionFromClient.y;
          this.lastPosZ = this.awaitingPositionFromClient.z;
-@@ -3731,6 +3761,14 @@ public class ServerGamePacketListenerImpl
+@@ -3731,6 +3762,14 @@ public class ServerGamePacketListenerImpl
      @Override
      public void handleClientTickEnd(final ServerboundClientTickEndPacket packet) {
          PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());

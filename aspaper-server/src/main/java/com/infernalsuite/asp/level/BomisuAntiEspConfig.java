@@ -588,11 +588,12 @@ public final class BomisuAntiEspConfig {
                     String tntInfo = " | TNT Opt: " + (s.tntEnabled
                         ? "ON (maxExpl=" + s.tntMaxExplosionsPerTick + "/t, merge=" + (s.tntMergeEnabled ? s.tntMergeMaxStack : "OFF") + ", fastWater=" + s.tntUnderwaterFastExit + ")"
                         : "OFF");
+                    String chunkSendInfo = " | AsyncChunkSend: " + com.infernalsuite.asp.async.BomisuThreading.asyncChunkSendSummary();
                     ctx.getSource().sendSuccess(() -> Component.literal(
                         "[BomisuAntiESP] Raytrace (" + s.raytraceBlocks.size() + " blokow): " + s.configuredRaytraceEntries
                             + " | Fake stashe: " + (s.fakeStashesEnabled ? "ON (1/" + s.fakeStashChestRarity + ")" : "OFF")
                             + " | Fake spawnery: " + (s.fakeSpawnersEnabled ? "ON (1/" + s.fakeSpawnersRarity + ", dungeon=" + s.fakeSpawnersDungeonRoom + ", mobs=" + s.fakeSpawnerMobs + ")" : "OFF")
-                            + worldInfo + govInfo + tntInfo
+                            + worldInfo + govInfo + tntInfo + chunkSendInfo
                     ), false);
                     return 1;
                 }))

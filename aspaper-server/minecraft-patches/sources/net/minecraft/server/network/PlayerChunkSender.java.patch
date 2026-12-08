@@ -7,7 +7,7 @@
 -        connection.send(new ClientboundLevelChunkWithLightPacket(chunk, level.getLightEngine(), null, null, shouldModify));
 +        connection.send(new ClientboundLevelChunkWithLightPacket(chunk, level.getLightEngine(), null, null, shouldModify,
 +                com.infernalsuite.asp.level.StorageFog.ENABLED ? connection.player : null,
-+                com.infernalsuite.asp.async.BomisuThreading.ASYNC_CHUNK_SEND));
++                com.infernalsuite.asp.async.BomisuThreading.useAsyncChunkSend(connection.player, chunk.getPos().x(), chunk.getPos().z())));
          // Paper end - Anti-Xray
          // Paper start - PlayerChunkLoadEvent
          if (io.papermc.paper.event.packet.PlayerChunkLoadEvent.getHandlerList().getRegisteredListeners().length > 0) {

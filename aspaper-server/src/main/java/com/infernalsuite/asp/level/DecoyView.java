@@ -114,7 +114,7 @@ public final class DecoyView {
 
     private void updateEye(ServerPlayer viewer) {
         Vec3 eye = viewer.getEyePosition();
-        if (evaluation == null || evaluation.level != viewer.level() || !evaluation.geometry.valid || !evaluation.geometry.eyeCell.contains(eye)) {
+        if (evaluation == null || evaluation.level != viewer.level() || !evaluation.geometry.valid || !evaluation.geometry.holdCell.contains(eye)) {
             if (evaluation != null && evaluation.level != viewer.level()) {
                 sent.clear();
                 mainSent.clear();
@@ -311,7 +311,7 @@ public final class DecoyView {
     public static final class Geometry {
         public final java.lang.ref.WeakReference<Geometry> selfRef = new java.lang.ref.WeakReference<>(this);
         final ServerLevel level;
-        final AABB eyeCell, eyes;
+        final AABB eyeCell, holdCell, eyes;
         final it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap tiles = new it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap();
         final it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap chestBoxes = new it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap();
         final ArrayList<LevelChunkSection> trial = new ArrayList<>();
@@ -322,6 +322,9 @@ public final class DecoyView {
         private Geometry(ServerLevel level, AABB eyeCell) {
             this.level = level;
             this.eyeCell = eyeCell;
+            // All occlusion proofs use `eyes = eyeCell.inflate(4)`, so holding the active cell
+            // within `eyeCell.inflate(2)` stays strictly inside the proven volume and avoids jump-boundary churn.
+            this.holdCell = eyeCell.inflate(2.0);
             eyes = eyeCell.inflate(4);
             lastRetry = level.getGameTime();
             var cache = level.getChunkSource().fogGeometry;
@@ -339,6 +342,10 @@ public final class DecoyView {
 
         public AABB eyeCell() {
             return eyeCell;
+        }
+
+        public AABB holdCell() {
+            return holdCell;
         }
 
         synchronized boolean hidesBox(net.minecraft.core.BlockPos pos) {

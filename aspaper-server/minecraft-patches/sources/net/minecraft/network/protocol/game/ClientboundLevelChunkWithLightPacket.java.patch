@@ -35,11 +35,11 @@
 +        if (viewer != null) viewer.chestSight.prepare(viewer, levelChunk);
 +        java.util.Map<Long, BitSet> sight = viewer == null ? java.util.Map.of() : viewer.chestSight.snapshot();
 +        var view = viewer == null ? com.infernalsuite.asp.level.DecoyView.REAL : viewer.decoyView.prepare(viewer, levelChunk);
-+        if (async && com.infernalsuite.asp.async.BomisuThreading.CHUNK_SEND_POOL != null
-+                && !com.infernalsuite.asp.async.BomisuThreading.CHUNK_SEND_POOL.isShutdown()) {
++        var chunkSendPool = async ? com.infernalsuite.asp.async.BomisuThreading.chunkSendPool() : null;
++        if (chunkSendPool != null && !chunkSendPool.isShutdown()) {
 +            var sections = ClientboundLevelChunkPacketData.projectSections(levelChunk, center, salt, sight, view);
 +            this.chunkData = new ClientboundLevelChunkPacketData(levelChunk, sections, center, salt, sight, view);
-+            com.infernalsuite.asp.async.BomisuThreading.CHUNK_SEND_POOL.execute(() -> {
++            chunkSendPool.execute(() -> {
 +                try {
 +                    this.chunkData.encodeSections(sections, chunkPacketInfo);
 +                    ClientboundLightUpdatePacketData light = new ClientboundLightUpdatePacketData(chunkPos, lightEngine, skyChangedLightSectionFilter, blockChangedLightSectionFilter, levelChunk, center, view);

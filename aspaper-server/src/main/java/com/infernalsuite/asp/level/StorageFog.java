@@ -22,6 +22,10 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 public final class StorageFog {
     public static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("bomisu.blockEsp", "true"));
     private static final long SALT = ThreadLocalRandom.current().nextLong();
+    // Hysteresis prevents jumping on section boundaries (e.g. Y=63<->64) or PvP strafing across chunk borders
+    // from spamming full chunk reloads. near() still retains >=12 blocks vertically and >=14 blocks horizontally.
+    private static final int HYSTERESIS_Y = 4;
+    private static final int HYSTERESIS_XZ = 2;
 
     private StorageFog() {}
 
@@ -128,9 +132,10 @@ public final class StorageFog {
 
     public static ClientboundLevelChunkWithLightPacket packet(ServerPlayer player, LevelChunk chunk) {
         var level = player.level();
+        boolean async = com.infernalsuite.asp.async.BomisuThreading.useAsyncStorageFogResend()
+                && com.infernalsuite.asp.async.BomisuThreading.useAsyncChunkSend(player, chunk.getPos().x(), chunk.getPos().z());
         return new ClientboundLevelChunkWithLightPacket(chunk, level.getLightEngine(), null, null,
-                level.chunkPacketBlockController.shouldModify(player, chunk), player,
-                com.infernalsuite.asp.async.BomisuThreading.ASYNC_CHUNK_SEND);
+                level.chunkPacketBlockController.shouldModify(player, chunk), player, async);
     }
 
     public static SectionPos center(ServerPlayer player) {
@@ -169,18 +174,34 @@ public final class StorageFog {
         }
     }
 
+    private static boolean withinHysteresis(int blockCoord, int oldSection, int margin) {
+        int min = (oldSection << 4) - margin;
+        int max = (oldSection << 4) + 15 + margin;
+        return blockCoord >= min && blockCoord <= max;
+    }
+
+    /** Synchronizes storageFogCenter immediately on same-world teleports before the teleport packet is sent. */
+    public static void onTeleport(ServerPlayer player) {
+        if (!ENABLED || player.storageFogCenter == null) return;
+        move(player);
+    }
+
     public static void move(ServerPlayer player) {
         SectionPos old = player.storageFogCenter;
         var pos = player.blockPosition();
         boolean parallel = com.infernalsuite.asp.async.BomisuThreading.PARALLEL_ANTI_ESP;
-        if (old != null && old.x() == pos.getX() >> 4 && old.y() == pos.getY() >> 4 && old.z() == pos.getZ() >> 4) {
+        int rawX = pos.getX() >> 4, rawY = pos.getY() >> 4, rawZ = pos.getZ() >> 4;
+        int nextX = old != null && withinHysteresis(pos.getX(), old.x(), HYSTERESIS_XZ) ? old.x() : rawX;
+        int nextY = old != null && withinHysteresis(pos.getY(), old.y(), HYSTERESIS_Y) ? old.y() : rawY;
+        int nextZ = old != null && withinHysteresis(pos.getZ(), old.z(), HYSTERESIS_XZ) ? old.z() : rawZ;
+        if (old != null && old.x() == nextX && old.y() == nextY && old.z() == nextZ) {
             if (!parallel) {
                 player.decoyView.tick(player);
                 player.chestSight.tick(player);
             }
             return;
         }
-        SectionPos next = SectionPos.of(pos);
+        SectionPos next = SectionPos.of(nextX, nextY, nextZ);
         player.storageFogCenter = next;
         player.chestSight.invalidate();
         if (!parallel) {
