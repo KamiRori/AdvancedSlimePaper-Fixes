@@ -141,6 +141,18 @@ public class SlimeChunkConverter {
             }
         }
 
+        // Anvil-to-slime import skips sections that contain only air and no biome data,
+        // leaving null entries. LevelChunk (1.18+) does not allow null sections, so fill
+        // them with valid empty sections (air + default biome).
+        for (int sectionId = 0; sectionId < sections.length; sectionId++) {
+            if (sections[sectionId] == null) {
+                sections[sectionId] = new LevelChunkSection(
+                    instance.palettedContainerFactory().createForBlockStates(instance, pos, instance.getSectionYFromSectionIndex(sectionId)),
+                    instance.palettedContainerFactory().createForBiomes()
+                );
+            }
+        }
+
         LevelChunkTicks<Block> blockLevelChunkTicks;
         if(chunk.getBlockTicks() != null) {
             ListTag tag = (ListTag) Converter.convertTag(chunk.getBlockTicks());

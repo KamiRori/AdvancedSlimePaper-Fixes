@@ -82,6 +82,10 @@ public class AnvilWorldReader implements com.infernalsuite.asp.serialization.Sli
             }
 
             SlimePropertyMap propertyMap = new SlimePropertyMap();
+            // Imported maps must keep empty chunks that really exist in the anvil world.
+            // The default aggressive pruning removes all-air chunks during serialization
+            // or unload, so their neighbours can never be loaded or sent.
+            propertyMap.setValue(SlimeProperties.CHUNK_PRUNING, "never");
 
             /*
              * On vanilla worlds this approach will always decide for the overworld, which is what users want
@@ -152,7 +156,8 @@ public class AnvilWorldReader implements com.infernalsuite.asp.serialization.Sli
                     for (CompoundBinaryTag entries : chunkNBT) {
                         SlimeChunk slimeChunk = convertChunk(entries, targetWorldVersion, minSectionY, maxSectionY);
                         if(slimeChunk == null) continue;
-                        if(ChunkPruner.canBePruned(slimeChunk)) continue;
+                        // Do not prune real anvil chunks just because they are all air:
+                        // dropping them leaves clients/neighbours waiting forever.
 
                         chunks.put(Util.chunkPosition(slimeChunk.getX(), slimeChunk.getZ()), slimeChunk);
                     }
@@ -382,9 +387,8 @@ public class AnvilWorldReader implements com.infernalsuite.asp.serialization.Sli
         CompoundBinaryTag chunkBukkitValues = compound.getCompound("ChunkBukkitValues");
         if (!chunkBukkitValues.isEmpty()) extraTag.put("ChunkBukkitValues", chunkBukkitValues);
 
-        //If all sections are null, chunk is empty so return null
-        if(!hasSection) return null;
-
+        // Keep the chunk even if it is all air: it is still a real chunk in the anvil
+        // world, and dropping it prevents neighbouring chunks from ever being sent.
         return new SlimeChunkSkeleton(chunkX, chunkZ, sectionArray, heightMaps, tileEntities, entities, extraTag, null, null, null, null); //TODO: Convert poi, block and fluid
     }
 
