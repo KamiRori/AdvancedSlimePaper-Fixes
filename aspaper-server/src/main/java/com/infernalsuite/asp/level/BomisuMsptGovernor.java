@@ -28,9 +28,11 @@ public final class BomisuMsptGovernor {
     public static final int LEVEL_REDUCED_MASKING = 2;
     public static final int LEVEL_MINIMAL_MASKING = 3;
     public static final int LEVEL_EMERGENCY_OFF = 4;
+    /** Manual-only mode: 100% PlayerOcclusion (player raytracing) with all block masking, block raytracing, and decoys OFF. */
+    public static final int LEVEL_PLAYERS_ONLY = 5;
 
     private static volatile int currentLevel = LEVEL_NORMAL;
-    private static volatile int manualOverride = -1; // -1 = auto, 0..4 = forced
+    private static volatile int manualOverride = -1; // -1 = auto, 0..5 = forced
     private static volatile double emaFastMs = 0.0;
     private static volatile double emaSlowMs = 0.0;
     private static volatile double lastTickMs = 0.0;
@@ -44,7 +46,7 @@ public final class BomisuMsptGovernor {
 
     public static int level() {
         int ov = manualOverride;
-        if (ov >= LEVEL_NORMAL && ov <= LEVEL_EMERGENCY_OFF) return ov;
+        if (ov >= LEVEL_NORMAL && ov <= LEVEL_PLAYERS_ONLY) return ov;
         if (!BomisuAntiEspConfig.governorEnabled()) return LEVEL_NORMAL;
         return currentLevel;
     }
@@ -55,7 +57,7 @@ public final class BomisuMsptGovernor {
 
     public static void setManualOverride(int forcedLevel) {
         int prevEffective = level();
-        manualOverride = (forcedLevel >= LEVEL_NORMAL && forcedLevel <= LEVEL_EMERGENCY_OFF) ? forcedLevel : -1;
+        manualOverride = (forcedLevel >= LEVEL_NORMAL && forcedLevel <= LEVEL_PLAYERS_ONLY) ? forcedLevel : -1;
         int nextEffective = level();
         if (prevEffective != nextEffective) {
             onLevelTransition(prevEffective, nextEffective, "manual");
@@ -69,6 +71,7 @@ public final class BomisuMsptGovernor {
             case LEVEL_REDUCED_MASKING -> "2:REDUCED_MASKING (raytracing+decoys OFF)";
             case LEVEL_MINIMAL_MASKING -> "3:MINIMAL_MASKING (tylko skrzynie+shulkery)";
             case LEVEL_EMERGENCY_OFF -> "4:EMERGENCY_OFF (maskowanie OFF)";
+            case LEVEL_PLAYERS_ONLY -> "5:PLAYERS_ONLY (tylko raytracing graczy)";
             default -> String.valueOf(lvl);
         };
     }
@@ -99,7 +102,7 @@ public final class BomisuMsptGovernor {
 
     public static double occlusionBudgetScale() {
         return switch (level()) {
-            case LEVEL_NORMAL, LEVEL_NO_RAYTRACE -> 1.0;
+            case LEVEL_NORMAL, LEVEL_NO_RAYTRACE, LEVEL_PLAYERS_ONLY -> 1.0;
             case LEVEL_REDUCED_MASKING -> 0.5;
             case LEVEL_MINIMAL_MASKING -> 0.25;
             default -> 0.0;
@@ -192,16 +195,21 @@ public final class BomisuMsptGovernor {
     }
 
     private static void onLevelTransition(int prev, int next, String reason) {
-        // Bump section cache version whenever the masked-block set changes (entering/leaving level 3 or 4)
-        boolean maskingSetChanged = (prev >= LEVEL_MINIMAL_MASKING) != (next >= LEVEL_MINIMAL_MASKING)
-            || (prev == LEVEL_EMERGENCY_OFF) != (next == LEVEL_EMERGENCY_OFF);
+        // Bump section cache version whenever the masked-block set changes (entering/leaving level 3, 4, or 5)
+        boolean prevMasking = prev < LEVEL_EMERGENCY_OFF;
+        boolean nextMasking = next < LEVEL_EMERGENCY_OFF;
+        boolean maskingSetChanged = (prev == LEVEL_MINIMAL_MASKING) != (next == LEVEL_MINIMAL_MASKING)
+            || prevMasking != nextMasking;
         if (maskingSetChanged) {
             BomisuAntiEspConfig.bumpVersionOnly();
         }
-        // When returning to full raytracing (level 0), gently invalidate ChestSight so visible blocks re-evaluate
-        if (prev >= LEVEL_NO_RAYTRACE && next == LEVEL_NORMAL) {
-            MinecraftServer server = MinecraftServer.getServer();
-            if (server != null && server.getPlayerList() != null) {
+        MinecraftServer server = MinecraftServer.getServer();
+        if (server != null && server.getPlayerList() != null) {
+            if ("manual".equals(reason) && prevMasking != nextMasking) {
+                for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                    if (p.chestSight != null) p.chestSight.resetForConfigReload(p);
+                }
+            } else if (prev >= LEVEL_NO_RAYTRACE && next == LEVEL_NORMAL) {
                 for (ServerPlayer p : server.getPlayerList().getPlayers()) {
                     if (p.chestSight != null) p.chestSight.invalidate();
                 }

@@ -597,6 +597,7 @@ public final class BomisuAntiEspConfig {
                     ), false);
                     return 1;
                 }))
+                .then(Commands.literal("players-only").executes(ctx -> setGovernorCmd(ctx.getSource(), BomisuMsptGovernor.LEVEL_PLAYERS_ONLY)))
                 .then(Commands.literal("governor")
                     .then(Commands.literal("auto").executes(ctx -> {
                         BomisuMsptGovernor.setManualOverride(-1);
@@ -610,6 +611,8 @@ public final class BomisuAntiEspConfig {
                     .then(Commands.literal("2").executes(ctx -> setGovernorCmd(ctx.getSource(), 2)))
                     .then(Commands.literal("3").executes(ctx -> setGovernorCmd(ctx.getSource(), 3)))
                     .then(Commands.literal("4").executes(ctx -> setGovernorCmd(ctx.getSource(), 4)))
+                    .then(Commands.literal("5").executes(ctx -> setGovernorCmd(ctx.getSource(), BomisuMsptGovernor.LEVEL_PLAYERS_ONLY)))
+                    .then(Commands.literal("players-only").executes(ctx -> setGovernorCmd(ctx.getSource(), BomisuMsptGovernor.LEVEL_PLAYERS_ONLY)))
                 )
         );
     }
