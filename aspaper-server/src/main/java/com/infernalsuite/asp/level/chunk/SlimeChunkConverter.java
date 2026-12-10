@@ -136,6 +136,19 @@ public class SlimeChunkConverter {
             }
         }
 
+        // Anvil-to-slime import skips sections that contain only air and no biome data,
+        // leaving null entries. LevelChunk (1.18+) does not allow null sections
+        // (Paper's chunk packet / heightmap paths fail), so fill them with real empty sections.
+        // Structure-generated maps do not hit this path; only converted maps do.
+        for (int sectionId = 0; sectionId < sections.length; sectionId++) {
+            if (sections[sectionId] == null) {
+                sections[sectionId] = new LevelChunkSection(
+                    instance.palettedContainerFactory().createForBlockStates(instance, pos, instance.getSectionYFromSectionIndex(sectionId)),
+                    instance.palettedContainerFactory().createForBiomes()
+                );
+            }
+        }
+
         LevelChunkTicks<Block> blockLevelChunkTicks;
         if(chunk.getBlockTicks() != null) {
             ListTag tag = (ListTag) Converter.convertTag(chunk.getBlockTicks());

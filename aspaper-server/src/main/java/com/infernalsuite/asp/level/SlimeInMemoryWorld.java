@@ -27,6 +27,7 @@ import net.minecraft.SharedConstants;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.ticks.LevelChunkTicks;
@@ -53,7 +54,11 @@ public class SlimeInMemoryWorld implements SlimeWorld, SlimeWorldInstance {
     private final SlimePropertyMap propertyMap;
     private final SlimeLoader loader;
 
-    private final Long2ObjectMap<SlimeChunk> chunkStorage = new Long2ObjectOpenHashMap<>();
+    // Minimal ASP fix: chunkStorage is read/written from chunk load tasks, the main thread and
+    // save/unload paths. A plain Long2ObjectOpenHashMap is not thread-safe and can transiently
+    // return null for chunks that are in fact present, leaving ChunkLoadTask stuck forever.
+    private final Long2ObjectMap<SlimeChunk> chunkStorage =
+        it.unimi.dsi.fastutil.longs.Long2ObjectMaps.synchronize(new Long2ObjectOpenHashMap<>());
     private boolean readOnly;
 
     public SlimeInMemoryWorld(SlimeBootstrap bootstrap, SlimeLevelInstance instance) {
@@ -87,8 +92,18 @@ public class SlimeInMemoryWorld implements SlimeWorld, SlimeWorldInstance {
             LevelChunkTicks<Block> blockLevelChunkTicks = new LevelChunkTicks<>();
             LevelChunkTicks<Fluid> fluidLevelChunkTicks = new LevelChunkTicks<>();
 
+            // Empty chunks must also have a valid section array. Passing null makes
+            // LevelChunk contain null sections, which breaks Paper's chunk packet /
+            // heightmap / ChunkHolder paths (common for converted map edge chunks).
+            LevelChunkSection[] emptySections = new LevelChunkSection[this.instance.getSectionsCount()];
+            for (int sectionId = 0; sectionId < emptySections.length; sectionId++) {
+                emptySections[sectionId] = new LevelChunkSection(
+                    this.instance.palettedContainerFactory().createForBlockStates(this.instance, pos, this.instance.getSectionYFromSectionIndex(sectionId)),
+                    this.instance.palettedContainerFactory().createForBiomes()
+                );
+            }
             levelChunk = new SlimeChunkLevel(this.instance, null, pos, UpgradeData.EMPTY, blockLevelChunkTicks, fluidLevelChunkTicks,
-                    0L, null, null, null);
+                    0L, emptySections, null, null);
 
             //Make SlimeProperties.DEFAULT_BIOME work
             levelChunk.fillBiomesFromNoise(instance.getChunkSource().getGenerator().getBiomeSource(),

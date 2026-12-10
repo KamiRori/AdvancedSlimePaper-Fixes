@@ -46,7 +46,8 @@ public final class ChunkDataLoadTask implements CommonLoadTask {
         this.task = this.scheduler.createChunkTask(this.chunkX, this.chunkZ, () -> {
             try {
                 SlimeChunk chunk = this.world.slimeInstance.getChunk(this.chunkX, this.chunkZ);
-                this.onRun.accept(new GenericDataLoadTask.TaskResult<>(runOnMain(chunk), null));
+                ChunkAccess result = runOnMain(chunk);
+                this.onRun.accept(new GenericDataLoadTask.TaskResult<>(result, null));
             } catch (final Exception e) {
                 LOGGER.error("ERROR", e);
                 this.onRun.accept(new GenericDataLoadTask.TaskResult<>(null, e));
@@ -94,7 +95,20 @@ public final class ChunkDataLoadTask implements CommonLoadTask {
 
     @Override
     public boolean cancel() {
-        return this.task.cancel();
+        boolean cancelled = false;
+        try {
+            cancelled = this.task.cancel();
+        } catch (Throwable error) {
+            LOGGER.warn("Failed to cancel chunk data load task for " + chunkX + "," + chunkZ, error);
+        }
+        if (cancelled) {
+            // Match Paper's GenericDataLoadTask.cancel(): after a successful cancel we must
+            // invoke the callback once so the parent ChunkLoadTask decrements
+            // taskCountToComplete to zero. Otherwise ChunkLoadTask never completes and the
+            // ChunkHolder stays unloaded, so approaching players never trigger a reload.
+            this.onRun.accept(new GenericDataLoadTask.TaskResult<>(null, null));
+        }
+        return cancelled;
     }
 
     public boolean schedule(boolean schedule) {
