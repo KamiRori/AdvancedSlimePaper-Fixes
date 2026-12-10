@@ -217,20 +217,26 @@ public final class StorageFog {
                 if (was && now && (anchor == next || old.y() == next.y())) continue;
                 if (!loader.getSentChunksRaw().contains(net.minecraft.world.level.ChunkPos.pack(x,z))) continue;
                 LevelChunk chunk = player.level().getChunkSource().getChunkAtIfLoadedImmediately(x,z);
-                if (chunk != null && changedView(chunk, old, next)) player.connection.send(packet(player, chunk));
+                if (chunk != null && changedView(player, chunk, old, next)) player.connection.send(packet(player, chunk));
             }
         }
     }
 
-    private static boolean changedView(LevelChunk chunk, SectionPos old, SectionPos next) {
+    private static boolean changedView(ServerPlayer player, LevelChunk chunk, SectionPos old, SectionPos next) {
         int x = chunk.getPos().x(), z = chunk.getPos().z();
         int minY = Math.max(chunk.getMinSectionY(), Math.min(old.y(), next.y()) - 1);
         int maxY = Math.min(chunk.getMaxSectionY(), Math.max(old.y(), next.y()) + 1);
+        boolean checkSight = false;
         for (int y = minY; y <= maxY; y++) {
-            if (near(old, x, y, z) != near(next, x, y, z) && (deep(chunk.getLevel(), y)
-                    || chunk.getSection(chunk.getSectionIndexFromSectionY(y)).fogStoragePositions().length > 0)) return true;
+            if (near(old, x, y, z) == near(next, x, y, z)) continue;
+            if (chunk.getSection(chunk.getSectionIndexFromSectionY(y)).fogStoragePositions().length > 0) return true;
+            if (deep(chunk.getLevel(), y)) {
+                if (old.y() <= next.y() || old.x() != next.x() || old.z() != next.z()
+                        || !player.decoyView.unchangedRealSection(player, x, y, z)) return true;
+                checkSight = true;
+            }
         }
-        return false;
+        return checkSight && player.chestSight.needsPacketRefresh(player, chunk);
     }
 
     private static boolean hidden(ServerPlayer player, BlockPos pos) {

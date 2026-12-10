@@ -3,7 +3,7 @@ package com.infernalsuite.asp.level;
 import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
-import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentMap;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
@@ -47,7 +47,9 @@ public final class DecoyTerrain {
         public final List<Tile> tiles;
         public final byte @Nullable [] light;
         // Bounded by the number of different slices, not by player count or explored area.
-        private final java.util.concurrent.ConcurrentHashMap<PalettedContainerFactory, LevelChunkSection[]> cache = new java.util.concurrent.ConcurrentHashMap<>();
+        // Use weak keys so unloaded worlds' per-Level PalettedContainerFactory entries are GC'd.
+        private final ConcurrentMap<PalettedContainerFactory, LevelChunkSection[]> cache =
+            new com.google.common.collect.MapMaker().weakKeys().makeMap();
 
         private Slice(BlockState[] palette, int[] blocks, List<Tile> tiles, byte @Nullable [] light) {
             this.palette = palette;

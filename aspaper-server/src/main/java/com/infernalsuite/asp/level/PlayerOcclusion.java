@@ -305,6 +305,18 @@ public final class PlayerOcclusion {
         return region;
     }
 
+    public void clear() {
+        pairs.clear();
+        pending.clear();
+        parallelBatch.clear();
+    }
+
+    private boolean isStalePair(ServerLevel level, Pair pair) {
+        return tick - pair.lastCandidate > 1
+            || pair.viewer.isRemoved() || pair.target.isRemoved()
+            || pair.viewer.level() != level || pair.target.level() != level;
+    }
+
     public void beginTick(ServerLevel level) {
         ++tick;
         checks = 0;
@@ -313,7 +325,7 @@ public final class PlayerOcclusion {
         if (METRICS) peakBacklog = Math.max(peakBacklog, pending.size());
         double budgetScale = BomisuMsptGovernor.occlusionBudgetScale();
         if (budgetScale <= 0.0) {
-            if (tick % 20 == 0) pairs.values().removeIf(pair -> tick - pair.lastCandidate > 1);
+            if (tick % 20 == 0) pairs.values().removeIf(pair -> isStalePair(level, pair));
             if (METRICS) tickWorkNanos += System.nanoTime() - start;
             return;
         }
@@ -359,7 +371,7 @@ public final class PlayerOcclusion {
         }
         // The tracker stops visiting disconnected players and out-of-range/vanished pairs.
         // Sweep entries too, including hidden pairs that were never added to seenBy.
-        if (tick % 20 == 0) pairs.values().removeIf(pair -> tick - pair.lastCandidate > 1);
+        if (tick % 20 == 0) pairs.values().removeIf(pair -> isStalePair(level, pair));
         if (METRICS) tickWorkNanos += System.nanoTime() - start;
     }
 

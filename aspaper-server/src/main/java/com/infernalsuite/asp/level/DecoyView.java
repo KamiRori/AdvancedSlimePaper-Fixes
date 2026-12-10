@@ -73,6 +73,17 @@ public final class DecoyView {
         return mainSent.getOrDefault(ChunkPos.pack(x, z), REAL);
     }
 
+    /** A near boundary crossing cannot affect this section's decoy blocks, light or tiles
+     * when both projections are real. Leave pending changes elsewhere in the column alone. */
+    boolean unchangedRealSection(ServerPlayer viewer, int x, int sy, int z) {
+        if (!viewer.level().getServer().isSameThread() || !BomisuMsptGovernor.isDecoysAllowed()) return false;
+        var previous = sent.get(ChunkPos.pack(x, z));
+        if (previous == null || previous.synthetic(sy)) return false;
+        updateEye(viewer);
+        Column next = evaluation.column(x, z);
+        return previous == next || previous.same(next);
+    }
+
     Geometry currentGeometry(ServerPlayer viewer) {
         updateEye(viewer);
         return evaluation.geometry;
@@ -87,6 +98,15 @@ public final class DecoyView {
     boolean hidesBox(ServerPlayer viewer, net.minecraft.core.BlockPos pos) {
         updateEye(viewer);
         return evaluation.geometry.hidesBox(pos);
+    }
+
+    public void clear() {
+        sent.clear();
+        mainSent.clear();
+        promotions.clear();
+        withdrawals.clear();
+        evaluation = null;
+        refresh = false;
     }
 
     void forget(long key) {
@@ -133,6 +153,9 @@ public final class DecoyView {
     }
 
     void prepareTick(ServerPlayer viewer) {
+        if (evaluation != null && evaluation.level != viewer.level()) {
+            clear();
+        }
         if (!StorageFog.isOverworldLike(viewer.level()) || !BomisuMsptGovernor.isDecoysAllowed()) return;
         updateEye(viewer);
         if (mainSent.isEmpty()) return;
@@ -292,6 +315,11 @@ public final class DecoyView {
             chunksLoaded++;
         }
 
+        public synchronized void clear() {
+            for (Geometry g : cells.values()) g.invalidate();
+            cells.clear();
+        }
+
         private synchronized Geometry get(ServerPlayer viewer, Vec3 eye) {
             ServerLevel level = viewer.level();
             int high = (StorageFog.effectiveSeaLevel(level) + 47) & ~15;
@@ -443,11 +471,15 @@ public final class DecoyView {
             // Grazing angles and columns awaiting unload after a teleport can span enormous rectangles.
             if (u1 - u0 >= 96 || v1 - v0 >= 96) return false;
             trial.clear();
-            if (opaque(axis, Mth.floor(sign * plane), u0, u1, v0, v1)) {
-                for (LevelChunkSection section : trial) section.watchFogGeometry(this);
-                return true;
+            try {
+                if (opaque(axis, Mth.floor(sign * plane), u0, u1, v0, v1)) {
+                    for (LevelChunkSection section : trial) section.watchFogGeometry(this);
+                    return true;
+                }
+                return false;
+            } finally {
+                trial.clear();
             }
-            return false;
         }
 
         private static int lower(double eye, double target, double t0, double t1) {

@@ -27,6 +27,13 @@ public final class AsyncMobSpawning {
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicReference<@Nullable SpawnResult> readyResult = new AtomicReference<>();
     private NaturalSpawner.@Nullable SpawnState lastReadyState;
+    private volatile boolean closed;
+
+    public void clear() {
+        this.closed = true;
+        this.readyResult.set(null);
+        this.lastReadyState = null;
+    }
 
     private record PlayerSnapshot(ServerPlayer[] players, int[] chunkX, int[] chunkZ, int[] tickDist) {}
 
@@ -86,7 +93,7 @@ public final class AsyncMobSpawning {
             this.lastReadyState = NaturalSpawner.createState(chunkCount, level.getAllEntities(), chunkGetter, null, true);
         }
 
-        if ((spawnFriendlies || spawnEnemies) && BomisuThreading.MOB_SPAWN_EXECUTOR != null && this.running.compareAndSet(false, true)) {
+        if (!this.closed && (spawnFriendlies || spawnEnemies) && BomisuThreading.MOB_SPAWN_EXECUTOR != null && this.running.compareAndSet(false, true)) {
             final int playerCount = currentPlayers.size();
             final ServerPlayer[] snapPlayers = new ServerPlayer[playerCount];
             final int[] chunkX = new int[playerCount];
@@ -107,7 +114,10 @@ public final class AsyncMobSpawning {
             try {
                 BomisuThreading.MOB_SPAWN_EXECUTOR.execute(() -> {
                     try {
-                        this.readyResult.set(computeAsync(chunkCount, entitySnapshot, chunkGetter, snapshot));
+                        final SpawnResult result = computeAsync(chunkCount, entitySnapshot, chunkGetter, snapshot);
+                        if (!this.closed) {
+                            this.readyResult.set(result);
+                        }
                     } catch (Throwable t) {
                         LOGGER.error("Bomisu async mob spawning failed for level {}", level.dimension().identifier(), t);
                     } finally {

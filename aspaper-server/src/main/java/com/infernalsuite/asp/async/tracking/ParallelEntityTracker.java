@@ -39,6 +39,12 @@ public final class ParallelEntityTracker {
         }
     }
 
+    public void clear() {
+        for (WorkerBuffer buf : this.buffers) {
+            buf.resetOnError();
+        }
+    }
+
     public static final class WorkerBuffer {
         final ArrayList<ChunkMap.TrackedEntity> toClear = new ArrayList<>(16);
         final ArrayList<ChunkMap.TrackedEntity> addTrackers = new ArrayList<>(32);

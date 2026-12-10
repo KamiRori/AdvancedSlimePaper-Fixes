@@ -206,6 +206,14 @@ public class SlimeLevelInstance extends ServerLevel {
         slimeInstance.unload(chunk, slices, poiChunk);
     }
 
+    public void markDiscardingOnUnload() {
+        slimeInstance.markDiscardingOnUnload();
+    }
+
+    public void clearOnUnload() {
+        slimeInstance.clearOnUnload();
+    }
+
     @Override
     public void saveIncrementally(boolean doFull) {
         if(doFull) {

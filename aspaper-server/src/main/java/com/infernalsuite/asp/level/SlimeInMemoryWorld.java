@@ -55,6 +55,7 @@ public class SlimeInMemoryWorld implements SlimeWorld, SlimeWorldInstance {
 
     private final Long2ObjectMap<SlimeChunk> chunkStorage = new Long2ObjectOpenHashMap<>();
     private boolean readOnly;
+    private volatile boolean discardingOnUnload;
 
     public SlimeInMemoryWorld(SlimeBootstrap bootstrap, SlimeLevelInstance instance) {
         this.instance = instance;
@@ -103,11 +104,25 @@ public class SlimeInMemoryWorld implements SlimeWorld, SlimeWorldInstance {
         return levelChunk;
     }
 
+    public void markDiscardingOnUnload() {
+        this.discardingOnUnload = true;
+    }
+
+    public void clearOnUnload() {
+        this.chunkStorage.clear();
+        this.extra.clear();
+    }
+
     // Authored by: Kenox <muranelp@gmail.com>
     // Don't use the NMS live chunk in the chunk map
     public void unload(LevelChunk providedChunk, ChunkEntitySlices slices, PoiChunk poiChunk) {
         final int x = providedChunk.locX;
         final int z = providedChunk.locZ;
+
+        if (this.discardingOnUnload) {
+            this.chunkStorage.remove(Util.chunkPosition(x, z));
+            return;
+        }
 
         if (FastChunkPruner.canBePruned(this, providedChunk, slices)) {
             this.chunkStorage.remove(Util.chunkPosition(x, z));

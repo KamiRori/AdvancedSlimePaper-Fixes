@@ -40,12 +40,26 @@
  
          if (transition.missingRespawnBlock()) {
              this.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.NO_RESPAWN_BLOCK_AVAILABLE, 0.0F));
-@@ -2713,6 +2731,11 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+@@ -2114,6 +2132,11 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         if (this.isSleeping()) {
+             this.stopSleepInBed(true, false);
+         }
++        // Bomisu start - release per-player Anti-ESP caches on disconnect
++        this.storageFogCenter = null;
++        if (this.chestSight != null) this.chestSight.clear();
++        if (this.decoyView != null) this.decoyView.clear();
++        // Bomisu end
+     }
+ 
+     public boolean hasDisconnected() {
+@@ -2713,6 +2736,13 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
      }
  
      public void setServerLevel(final ServerLevel level) {
 +        if (this.level() != level) {
 +            this.storageFogCenter = null;
++            if (this.chestSight != null) this.chestSight.clear();
++            if (this.decoyView != null) this.decoyView.clear();
 +            if (com.infernalsuite.asp.level.StorageFog.ENABLED) this.chestSight = new com.infernalsuite.asp.level.ChestSight();
 +            if (com.infernalsuite.asp.level.StorageFog.ENABLED) this.decoyView = new com.infernalsuite.asp.level.DecoyView();
 +        }

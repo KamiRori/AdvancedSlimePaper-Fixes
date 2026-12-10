@@ -1,6 +1,6 @@
 --- a/net/minecraft/server/level/ChunkMap.java
 +++ b/net/minecraft/server/level/ChunkMap.java
-@@ -1060,25 +1060,35 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+@@ -1060,25 +1060,40 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
          this.iteratingTrackerEntities = false;
      }
  
@@ -8,6 +8,11 @@
 +        com.infernalsuite.asp.level.PlayerOcclusion.ENABLED ? new com.infernalsuite.asp.level.PlayerOcclusion() : null;
 +    private final com.infernalsuite.asp.async.tracking.ParallelEntityTracker parallelTracker =
 +        new com.infernalsuite.asp.async.tracking.ParallelEntityTracker();
++
++    public void clearBomisuCachesOnUnload() {
++        if (this.playerOcclusion != null) this.playerOcclusion.clear();
++        this.parallelTracker.clear();
++    }
 +
      private void newTrackerTick() {
 +        if (this.playerOcclusion != null) this.playerOcclusion.beginTick(this.level);

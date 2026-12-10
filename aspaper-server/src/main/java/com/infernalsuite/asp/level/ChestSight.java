@@ -150,13 +150,32 @@ public final class ChestSight {
         refresh.remove(key);
     }
 
-    void resetForConfigReload(ServerPlayer viewer) {
+    public void clear() {
         columns.clear();
         queue.clear();
+        scratch.clear();
+        pathScratch.clear();
+        cursorScratch.reset();
         refresh.clear();
         cells = Map.of();
         changed = false;
         allClean = false;
+        skyDirty = false;
+        allHasSky = false;
+        allDecoyGeometry = null;
+        allValidEyes = null;
+    }
+
+    void resetForConfigReload(ServerPlayer viewer) {
+        columns.clear();
+        queue.clear();
+        refresh.clear();
+        cursorScratch.reset();
+        cells = Map.of();
+        changed = false;
+        allClean = false;
+        allDecoyGeometry = null;
+        allValidEyes = null;
         ++revision;
         var loader = viewer.moonrise$getChunkLoader();
         if (loader == null) return;
@@ -172,7 +191,12 @@ public final class ChestSight {
     }
 
     public void prepare(ServerPlayer viewer, LevelChunk chunk) {
-        if (!viewer.level().getServer().isSameThread() || !BomisuMsptGovernor.isRaytraceAllowed()) return;
+        if (needsPacketRefresh(viewer, chunk)) refresh.remove(chunk.getPos().pack());
+    }
+
+    /** Scan before suppressing a redundant boundary resend; only delivery may consume pending refreshes. */
+    boolean needsPacketRefresh(ServerPlayer viewer, LevelChunk chunk) {
+        if (!viewer.level().getServer().isSameThread() || !BomisuMsptGovernor.isRaytraceAllowed()) return false;
         long key = chunk.getPos().pack();
         if (!columns.containsKey(key)) {
             boolean hasRaytraced = false;
@@ -189,7 +213,7 @@ public final class ChestSight {
             scan(viewer, chunk, column);
             publish();
         }
-        refresh.remove(key); // This full packet already includes the current snapshot.
+        return refresh.contains(key);
     }
 
     void tick(ServerPlayer viewer) {

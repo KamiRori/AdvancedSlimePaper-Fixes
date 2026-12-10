@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tadeusz Stagraczynski <tadeusz.stagraczynski11@gmail.com>
+Date: Thu, 10 Dec 2026 22:14:46 +0100
+Subject: [PATCH] Release per-world caches and skip SlimeChunkSkeleton
+ serialization on unload
+
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index 2e0583fed41a4f55bd94e7634b50946ab40ae728..d2fdfd7597bb2e906e1363fbb6debf7038ad7f89 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -1352,11 +1352,25 @@ public final class CraftServer implements Server {
+                 handle.save(null, true, false); // Paper - Fix saving in unloadWorld
+             }
+ 
++            //ASP start - skip re-serializing chunks to SlimeChunkSkeleton when discarding a read-only world
++            if (handle instanceof com.infernalsuite.asp.level.SlimeLevelInstance asp && !save && asp.getSlimeInstance().isReadOnly()) {
++                asp.markDiscardingOnUnload();
++            }
++            //ASP end
++
+             handle.getChunkSource().close(save);
+             io.papermc.paper.FeatureHooks.closeEntityManager(handle, save); // SPIGOT-6722: close entityManager // Paper - chunk system
+ 
+-            //ASP start - avoid temp storage leak during runtime
++            // Bomisu start - release per-world caches on unload to prevent world/player retention
++            handle.getChunkSource().clearBomisuCachesOnUnload();
++            handle.parallelSensorEntities.clear();
++            handle.explosionDensityCache.clear();
++            handle.getWaypointManager().breakAllConnections();
++            // Bomisu end
++
++            //ASP start - avoid temp storage & SlimeChunkSkeleton leak during runtime
+             if(handle instanceof com.infernalsuite.asp.level.SlimeLevelInstance asp) {
++                asp.clearOnUnload();
+                 asp.deleteTempFiles();
+             }
+             //ASP end

@@ -25,7 +25,21 @@
          if (chunk == null) {
              this.fullChunks.remove(key);
          } else {
-@@ -537,7 +546,9 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+@@ -468,6 +477,13 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+         this.savedDataStorage.close();
+         ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)this.level).moonrise$getChunkTaskScheduler().chunkHolderManager.close(save, true); // Paper - rewrite chunk system
+     }
++
++    public void clearBomisuCachesOnUnload() {
++        this.fogGeometry.clear();
++        this.asyncMobSpawning.clear();
++        this.lastSpawnState = null;
++        this.chunkMap.clearBomisuCachesOnUnload();
++    }
+ 
+     // CraftBukkit start - modelled on below
+     public void purgeUnload() {
+@@ -537,7 +553,9 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
          int chunkCount = this.distanceManager.getNaturalSpawnChunkCount();
          // Paper start - Optional per player mob spawns
          NaturalSpawner.SpawnState spawnCookie;
